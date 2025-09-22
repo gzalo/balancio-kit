@@ -9,7 +9,7 @@ public:
   float yaw;
 
   bool isPitchWithinRange() const {
-    return pitch >= -pitchLimit_ && pitch <= pitchLimit_;
+    return (pitch-1.5707) >= -pitchLimit_ && (pitch-1.5707) <= pitchLimit_;
   }
 
 private:

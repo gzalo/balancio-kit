@@ -4,12 +4,13 @@
 
 // PID Constants
 #ifdef BALANCIO_BOARD
-#define KP_PITCH 1500
-#define KI_PITCH 5000
-#define KD_PITCH 20.0
-#define KP_YAW 5.0
-#define KI_YAW 0.0
-#define KD_YAW 0.05
+#define KP_PITCH 700.0
+#define KI_PITCH 3500.0
+#define KD_PITCH 6.0
+#define KP_YAW 80.0
+#define KI_YAW 10.0
+#define KD_YAW 5.0
+
 #else
 #define KP_PITCH 2000
 #define KI_PITCH 22000
@@ -21,15 +22,21 @@
 
 #define LOOP_PERIOD 0.01 // Loop period in seconds (100 Hz)
 
-#define STATIC_ANGLE -0.04 // Calibrated point (radians)
-
 // Accelerometer offsets obtained from the calibration process
-#define X_ACCEL_OFFSET -291
-#define Y_ACCEL_OFFSET -3307
-#define Z_ACCEL_OFFSET 961
-#define X_GYRO_OFFSET -49
-#define Y_GYRO_OFFSET 1
-#define Z_GYRO_OFFSET 27
+// la 2
+#define X_ACCEL_OFFSET 1279
+#define Y_ACCEL_OFFSET 1353
+#define Z_ACCEL_OFFSET 1361
+#define X_GYRO_OFFSET -35
+#define Y_GYRO_OFFSET 76
+#define Z_GYRO_OFFSET 28
+// la 1
+#define X_ACCEL_OFFSET -607
+#define Y_ACCEL_OFFSET 1675
+#define Z_ACCEL_OFFSET 2083
+#define X_GYRO_OFFSET 58
+#define Y_GYRO_OFFSET -19
+#define Z_GYRO_OFFSET -10
 
 #define PIN_ENA 23
 #define PIN_IN1 22

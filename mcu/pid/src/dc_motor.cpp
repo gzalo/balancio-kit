@@ -66,9 +66,17 @@ void Motors::fwdRightMotor(int pwm) {
   ledcWrite(R_CHANNEL, pwm);
 }
 
+#define MAX_PWM 255
+#define MIN_PWM_THRESHOLD 60  // Adjust this value based on your motor's deadband
+#define DEADBAND_RANGE 40     // Input range considered as "stop" around zero
+
 void Motors::rightMotor(int pwm) {
-  // Limit pwm between -255 and 255 using min/max
-  pwm = std::max(-255, std::min(pwm, 255));
+  // Limit pwm between -255 and 255
+  pwm = std::max(-MAX_PWM, std::min(pwm, MAX_PWM));
+  
+  // Apply deadband compensation
+  pwm = compensateDeadband(pwm);
+
   if (pwm >= 0) {
     fwdRightMotor(pwm);
   } else {
@@ -77,11 +85,37 @@ void Motors::rightMotor(int pwm) {
 }
 
 void Motors::leftMotor(int pwm) {
-  // Limit pwm between -255 and 255 using min/max
-  pwm = std::max(-255, std::min(pwm, 255));
+  // Limit pwm between -255 and 255
+  pwm = std::max(-MAX_PWM, std::min(pwm, MAX_PWM));
+  
+  // Apply deadband compensation
+  pwm = compensateDeadband(pwm);
+
   if (pwm >= 0) {
     fwdLeftMotor(pwm);
   } else {
     bwdLeftMotor(-pwm);
   }
+}
+
+int Motors::compensateDeadband(int pwm) {
+  // Handle deadband around zero
+  if (abs(pwm) <= DEADBAND_RANGE) {
+    return 0;  // Stop motor for small inputs
+  }
+  
+  /*// Map non-zero inputs to effective PWM range
+  if (pwm > 0) {
+    // Map positive inputs from (DEADBAND_RANGE, MAX_PWM] to [MIN_PWM_THRESHOLD, MAX_PWM]
+    return map(pwm, DEADBAND_RANGE + 1, MAX_PWM, MIN_PWM_THRESHOLD, MAX_PWM);
+  } else {
+    // Map negative inputs from [-MAX_PWM, -DEADBAND_RANGE) to [-MAX_PWM, -MIN_PWM_THRESHOLD]
+    return -map(-pwm, DEADBAND_RANGE + 1, MAX_PWM, MIN_PWM_THRESHOLD, MAX_PWM);
+  }*/
+ return pwm;
+}
+
+// Helper function for linear mapping
+int Motors::map(int value, int fromLow, int fromHigh, int toLow, int toHigh) {
+  return toLow + (long)(value - fromLow) * (toHigh - toLow) / (fromHigh - fromLow);
 }
