@@ -1,31 +1,26 @@
 #include "config.h"
 #include "dc_motor.h"
 #include "imu.h"
-#include "pid.h"
+#include <PID_v1.h>
 #include "state.h"
 #include "timer.h"
+#include "ble.h"
+#include "target.h"
 
 int timeControl;
 
 State *state;
 Imu *imu;
 Motors *motors;
-PID *yawControl;
-PID *pitchControl;
 
 bool enabled = false;
+Target target = {0, 0};
 
-struct Target {
-  float pitch = 0.0;
-  float yaw = 0.5;
+double yawInput, yawOutput, yawSetpoint;
+double pitchInput, pitchOutput, pitchSetpoint;
 
-  void reset() {
-    pitch = 0.0;
-    yaw = 0.5;
-  }
-};
-
-Target target;
+PID yawControl(&yawInput, &yawOutput, &yawSetpoint, KP_YAW, KI_YAW, KD_YAW, DIRECT);
+PID pitchControl(&pitchInput, &pitchOutput, &pitchSetpoint, KP_PITCH, KI_PITCH, KD_PITCH, DIRECT);
 
 void setup() {
   // UART PC connection
@@ -38,12 +33,9 @@ void setup() {
   imu->setup();
 
   state = new State();
-  state->pitch = -imu->measurePitch();
+  state->pitch = 0;
 
   timerInit();
-
-  pitchControl = new PID(KP_PITCH, KI_PITCH, KD_PITCH, 5.0);
-  yawControl = new PID(KP_YAW, KI_YAW, KD_YAW, 5.0);
 
   // Angle initialization
   timeControl = micros();
@@ -52,6 +44,13 @@ void setup() {
   pinMode(PIN_LEDG, OUTPUT);
   pinMode(PIN_LEDB, OUTPUT);
   pinMode(PIN_ENABLE_BUTTON, INPUT_PULLUP);
+
+  bleInit();
+
+  yawControl.SetOutputLimits(-255, 255);
+  pitchControl.SetOutputLimits(-255, 255);
+  yawControl.SetSampleTime(5);
+  pitchControl.SetSampleTime(5);
 }
 
 void loop() {
@@ -71,23 +70,46 @@ void loop() {
     return;
   }
 
-  state->pitch = imu->updatePitch(state->pitch);
-  state->yaw = imu->updateYaw(state->yaw);
+  float unused = 0.0f;
+  imu->getYPR(state->yaw, unused, state->pitch);
 
   if (!state->isPitchWithinRange()) {
+    bleNotifyStatus(true);
     motors->stop();
     target.yaw = state->yaw;
 
     // Reset PID
-    pitchControl->reset(0.0);
-    yawControl->reset(state->yaw);
     digitalWrite(PIN_LEDR, HIGH);
+    yawControl.SetMode(MANUAL);
+    pitchControl.SetMode(MANUAL);
   } else {
-    const float pwm = pitchControl->update(state->pitch, target.pitch);
-    const float yawOutput = yawControl->update(state->yaw, target.yaw);
+    yawControl.SetMode(AUTOMATIC);
+    pitchControl.SetMode(AUTOMATIC);
+    bleNotifyStatus(false);
+    //target.pitch = 1.5707;
 
-    motors->leftMotor(pwm + int(yawOutput));  // -255 to 255
-    motors->rightMotor(pwm - int(yawOutput)); // -255 to 255
+    bleUpdateTarget(&target);
+
+    /*float p, i, d;
+    bleUpdateTarget(&p, &i, &d);
+    pitchControl.SetTunings(p, i, d);*/
+
+    pitchSetpoint = target.pitch;
+    yawSetpoint = target.yaw;
+
+    pitchInput = state->pitch;
+    yawInput = state->yaw;
+
+    pitchControl.Compute();
+    yawControl.Compute();
+
+    float pwm = pitchOutput;
+    yawOutput = target.yaw;
+
+    motors->leftMotor(pwm - int(yawOutput));  // -255 to 255
+    motors->rightMotor(pwm + int(yawOutput)); // -255 to 255
+
+    //bleSendParams (state->pitch, pwm);
 
     digitalWrite(PIN_LEDR, LOW);
   }

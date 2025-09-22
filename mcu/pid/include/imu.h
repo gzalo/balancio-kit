@@ -12,6 +12,7 @@ public:
   float measurePitch();
   float updatePitch(float currentAngle);
   float updateYaw(float currentYaw);
+  bool getYPR(float &yaw, float &pitch, float &roll);
 
 private:
   MPU6050 mpu_;

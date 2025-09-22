@@ -56,4 +56,7 @@ public:
 
 private:
   int pwmFrequency = 200;
+
+  static int compensateDeadband(int pwm);
+  static int map(int value, int fromLow, int fromHigh, int toLow, int toHigh);
 };

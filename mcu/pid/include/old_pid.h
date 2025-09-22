@@ -1,5 +1,7 @@
 #pragma once
 
+#define DERIVATIVE_SAMPLES 2
+
 /**
  * @brief PID (Proportional-Integral-Derivative) Controller implementation.
  *
@@ -16,12 +18,16 @@ private:
   float error_;           ///< Current error value (target - current)
   float errorSum_ = 0.0;  ///< Accumulated error sum for integral term
   float prevState_ = 0.0; ///< Previous state value for derivative calculation
-  float kp_, ki_, kd_;    ///< PID gains (proportional, integral, derivative)
   float
-      sumConstraint_; ///< Maximum absolute value for integral sum (anti-windup)
+  sumConstraint_; ///< Maximum absolute value for integral sum (anti-windup)
   int out;            ///< Controller output value
+  
+    float derivativeHistory_[DERIVATIVE_SAMPLES];
+    int bufferIndex_;
+    int sampleCount_;
 
 public:
+  float kp_, ki_, kd_;    ///< PID gains (proportional, integral, derivative)
   /**
    * @brief Constructs a PID controller with specified gains and constraints.
    *

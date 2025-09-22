@@ -5,6 +5,12 @@ Imu::Imu() {}
 
 Imu::~Imu() {}
 
+uint16_t packetSize = 0;
+uint8_t fifoBuffer[64];
+Quaternion q; 
+VectorFloat gravity;
+float ypr[3];
+
 void Imu::setup() {
   // join I2C bus (I2Cdev library doesn't do this automatically)
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
@@ -12,6 +18,9 @@ void Imu::setup() {
   // initialize device
   Serial.println(F("Initializing I2C devices..."));
   mpu_.initialize();
+  mpu_.dmpInitialize();
+
+  packetSize = mpu_.dmpGetFIFOPacketSize();
 
   // verify connection
   Serial.println(F("Testing device connections..."));
@@ -25,6 +34,23 @@ void Imu::setup() {
   mpu_.setXGyroOffset(X_GYRO_OFFSET);
   mpu_.setYGyroOffset(Y_GYRO_OFFSET);
   mpu_.setZGyroOffset(Z_GYRO_OFFSET);
+
+  mpu_.setDMPEnabled(true);
+}
+
+bool Imu::getYPR(float &yaw, float &pitch, float &roll) {
+  // Polling: get latest packet from FIFO
+  if (mpu_.dmpGetCurrentFIFOPacket(fifoBuffer)) {
+    mpu_.dmpGetQuaternion(&q, fifoBuffer);
+    mpu_.dmpGetGravity(&gravity, &q);
+    mpu_.dmpGetYawPitchRoll(ypr, &q, &gravity);
+
+    yaw   = ypr[0];  // radians
+    pitch = ypr[1];  // radians
+    roll  = ypr[2];  // radians
+    return true;
+  }
+  return false;
 }
 
 void Imu::measureGyro(float *ay, float *az, float *gx, float *gz) {
