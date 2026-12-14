@@ -1,62 +1,49 @@
 #pragma once
 
+#include <cstdint>
+
 class Motors {
 public:
+  struct Output {
+    int pwm = 0;
+    uint32_t reversals = 0;
+  };
+
   Motors();
-  ~Motors();
+  void init();
+  void stop();
+  void drive(int leftPwm, int rightPwm, uint32_t now, bool assistAllowed);
+  void refresh(uint32_t now);
 
-  void init() const;
-  static void stop();
-
-  /**
-   * Set the left motor speed in foward direction.
-   *
-   * @param  {int} pwm : Motor PWM. Values in range [0, 255]
-   */
-  static void fwdLeftMotor(int pwm);
-
-  /**
-   * Set the right motor speed in foward direction.
-   *
-   * @param  {int} pwm : Motor PWM. Values in range [0, 255]
-   */
-  static void fwdRightMotor(int pwm);
-
-  /**
-   * Set the left motor speed in backward direction.
-   *
-   * @param  {int} pwm : Motor PWM. Values in range [0, 255]
-   */
-  static void bwdLeftMotor(int pwm);
-
-  /**
-   * Set the right motor speed in backward direction.
-   *
-   * @param  {int} pwm : Motor PWM. Values in range [0, 255]
-   */
-  static void bwdRightMotor(int pwm);
-
-  /**
-   * Set the left motor speed and direction.
-   *
-   * @param  {int} pwm : Motor PWM. Values in range [-255, 255].
-   *                     Positive (+) values --> Foward
-   *                     Negative (-) values --> Backward
-   */
-  static void leftMotor(int pwm);
-
-  /**
-   * Set the right motor speed and direction.
-   *
-   * @param  {int} pwm : Motor PWM. Values in range [-255, 255].
-   *                     Positive (+) values --> Foward
-   *                     Negative (-) values --> Backward
-   */
-  static void rightMotor(int pwm);
+  Output leftOutput() const { return left_.output; }
+  Output rightOutput() const { return right_.output; }
+  int cycleReversalAssist();
 
 private:
-  int pwmFrequency = 200;
+  struct Wheel {
+    Wheel(uint8_t enable, uint8_t forward, uint8_t reverse, uint8_t pwmChannel)
+        : enablePin(enable), forwardPin(forward), reversePin(reverse), channel(pwmChannel) {}
 
-  static int compensateDeadband(int pwm);
-  static int map(int value, int fromLow, int fromHigh, int toLow, int toHigh);
+    const uint8_t enablePin;
+    const uint8_t forwardPin;
+    const uint8_t reversePin;
+    const uint8_t channel;
+    Output output{};
+    int requested = 0;
+    int direction = 0;
+    int pendingDirection = 0;
+    int assistDirection = 0;
+    uint32_t directionSince = 0;
+    uint32_t lastAssist = 0;
+
+    void init();
+    void stop();
+    void command(int pwm, uint32_t now, int assist);
+    void refresh(uint32_t now, int assist);
+    void apply(int pwm);
+  };
+
+  Wheel left_;
+  Wheel right_;
+  int reversalAssist_ = 0;
 };
