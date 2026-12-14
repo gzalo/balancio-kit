@@ -2,16 +2,37 @@
 
 This is a fork of the Balancio Kit project created by [LINAR](https://github.com/udesa-ai).
 
-## Development
+## ESP32 firmware
 
-To build the application:
+The `mcu/pid` firmware balances the robot, calibrates its MPU6050, and accepts pitch PID changes over BLE. On startup it flashes the red, green, and blue LEDs in sequence twice, loads the board's saved settings or the defaults in `mcu/pid/include/config.h`, and starts with the motors disabled.
 
-```sh
-pio run -d mcu/<app>
-```
-
-To upload the application to the board:
+Build and upload from the repository root. Replace `<port>` with the board's serial port.
 
 ```sh
-pio run -d mcu/<app> --target upload --upload-port <port>
+pio run -d mcu/pid
+pio run -d mcu/pid --target upload --upload-port <port>
+pio device monitor --port <port> --baud 115200 --dtr 0 --rts 0
 ```
+
+The serial monitor shows pitch in radians and degrees at about 10 Hz. In YAT use 115200 baud, 8 data bits, no parity, 1 stop bit, and inactive DTR and RTS. If you see `waiting for download`, release **BOOT** and press **EN/RESET**. [ESP32 boot mode guide](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html)
+
+## IMU calibration
+
+With the motors disabled, send `C` over serial to start. Rest the board in 12 different orientations, including tilted and upside-down poses. Send Enter for each pose and keep the board still until it is accepted. Use one additional orientation for verification. Send `Q` at a pose prompt to cancel. Successful calibration saves the verified offsets on the ESP32 and resumes pitch monitoring. [Calibration algorithm](mcu/pid/IMU_CALIBRATION.md)
+
+## Pitch PID tuning
+
+Close any other BLE controller connected to the robot. Keep the robot on its wheels with room to move. Start the tuner, set the robot upright, and press the hardware enable button when prompted. The script measures recovery from small, repeatable pitch commands as it tests gains around the current settings. Exceeding the tuning tilt or sustained PWM limit, losing telemetry, or canceling the session stops the motors and restores the previous gains. Keep the hardware enable button within reach.
+
+```sh
+python -m pip install bleak
+python pc/pid_tuner.py --address <robot-address> --save
+```
+
+- Omit `--save` to keep verified gains only until the next reset. After a successful run, press the enable button again to resume normal balancing.
+- If the robot falls during automatic tuning, the tuner pauses and skips the interrupted candidate. Set the robot upright and press the hardware enable button again to resume the search. The tuner keeps results from completed trials and waits for you to re-enable it. Use `Ctrl+C` to cancel.
+- Use `--gains 700 3500 6` to test a specific P, I, and D through the same workflow. Replace the example values with the gains you want to try.
+- Use `--watch` to view pitch error from vertical and motor PWM without changing gains. Install `pygame` and add `--plot` for live graphs.
+- If the robot falls during the baseline test, the tuner pauses and retries the baseline after you re-enable the motors. Start from gains that can keep it near upright so the script can compare candidate settings.
+
+For normal driving, install `pygame` and `bleak` and run `python pc/control.py`. Set the robot addresses at the top of that script.

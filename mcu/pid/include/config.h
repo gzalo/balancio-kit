@@ -21,22 +21,17 @@
 #endif
 
 #define LOOP_PERIOD 0.01 // Loop period in seconds (100 Hz)
+constexpr float kUprightPitch = 1.5707f;
 
-// Accelerometer offsets obtained from the calibration process
-// la 2
-#define X_ACCEL_OFFSET 1279
-#define Y_ACCEL_OFFSET 1353
-#define Z_ACCEL_OFFSET 1361
-#define X_GYRO_OFFSET -35
-#define Y_GYRO_OFFSET 76
-#define Z_GYRO_OFFSET 28
-// la 1
-#define X_ACCEL_OFFSET -607
-#define Y_ACCEL_OFFSET 1675
-#define Z_ACCEL_OFFSET 2083
-#define X_GYRO_OFFSET 58
-#define Y_GYRO_OFFSET -19
-#define Z_GYRO_OFFSET -10
+// Board 2 calibration for reference (X, Y, Z).
+// Accelerometer (1279, 1353, 1361), gyroscope (-35, 76, 28).
+// Active board calibration
+#define X_ACCEL_OFFSET 1284
+#define Y_ACCEL_OFFSET 1305
+#define Z_ACCEL_OFFSET 1462
+#define X_GYRO_OFFSET -27
+#define Y_GYRO_OFFSET 62
+#define Z_GYRO_OFFSET -2
 
 #define PIN_ENA 23
 #define PIN_IN1 22
