@@ -1,5 +1,7 @@
 #pragma once
 
+#include "config.h"
+
 class State {
 public:
   State();
@@ -9,7 +11,7 @@ public:
   float yaw;
 
   bool isPitchWithinRange() const {
-    return (pitch-1.5707) >= -pitchLimit_ && (pitch-1.5707) <= pitchLimit_;
+    return pitch >= kUprightPitch - pitchLimit_ && pitch <= kUprightPitch + pitchLimit_;
   }
 
 private:

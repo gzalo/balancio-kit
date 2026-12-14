@@ -1,13 +1,21 @@
 #pragma once
 
+#include <array>
 #include "MPU6050_6Axis_MotionApps612.h"
+
+struct ImuOffsets {
+  std::array<int16_t, 3> accel;
+  std::array<int16_t, 3> gyro;
+};
 
 class Imu {
 public:
   Imu();
   ~Imu();
 
-  void setup();
+  bool setup(const ImuOffsets &offsets);
+  bool startDmp(const ImuOffsets &offsets);
+  bool calibrate(ImuOffsets &offsets);
   void measureGyro(float *ay, float *az, float *gx, float *gz);
   float measurePitch();
   float updatePitch(float currentAngle);
@@ -15,7 +23,12 @@ public:
   bool getYPR(float &yaw, float &pitch, float &roll);
 
 private:
+  ImuOffsets readOffsets();
+  void writeOffsets(const ImuOffsets &offsets);
+  bool offsetsAreApplied(const ImuOffsets &expected);
+
   MPU6050 mpu_;
+  ImuOffsets startupOffsets_{};
   float az_;
   float ay_;
   float gx_;

@@ -5,45 +5,64 @@ Imu::Imu() {}
 
 Imu::~Imu() {}
 
-uint16_t packetSize = 0;
-uint8_t fifoBuffer[64];
-Quaternion q; 
-VectorFloat gravity;
-float ypr[3];
-
-void Imu::setup() {
-  // join I2C bus (I2Cdev library doesn't do this automatically)
+bool Imu::setup(const ImuOffsets &offsets) {
   Wire.begin(PIN_SDA, PIN_SCL, 400000);
-
-  // initialize device
-  Serial.println(F("Initializing I2C devices..."));
+  if (!mpu_.testConnection()) {
+    Serial.println(F("MPU6050 connection failed."));
+    return false;
+  }
   mpu_.initialize();
-  mpu_.dmpInitialize();
+  startupOffsets_ = readOffsets();
+  return startDmp(offsets);
+}
 
-  packetSize = mpu_.dmpGetFIFOPacketSize();
-
-  // verify connection
-  Serial.println(F("Testing device connections..."));
-  Serial.println(mpu_.testConnection() ? F("MPU6050 connection successful")
-                                       : F("MPU6050 connection failed"));
-
-  // supply your own offsets here.
-  mpu_.setXAccelOffset(X_ACCEL_OFFSET);
-  mpu_.setYAccelOffset(Y_ACCEL_OFFSET);
-  mpu_.setZAccelOffset(Z_ACCEL_OFFSET);
-  mpu_.setXGyroOffset(X_GYRO_OFFSET);
-  mpu_.setYGyroOffset(Y_GYRO_OFFSET);
-  mpu_.setZGyroOffset(Z_GYRO_OFFSET);
-
+bool Imu::startDmp(const ImuOffsets &offsets) {
+  const uint8_t status = mpu_.dmpInitialize();
+  if (status != 0) {
+    Serial.printf("MPU6050 DMP initialization failed (%u).\n", status);
+    return false;
+  }
+  writeOffsets(offsets);
+  if (!offsetsAreApplied(offsets)) {
+    Serial.println(F("MPU6050 offset register readback failed."));
+    return false;
+  }
   mpu_.setDMPEnabled(true);
+  return true;
+}
+
+ImuOffsets Imu::readOffsets() {
+  return {{mpu_.getXAccelOffset(), mpu_.getYAccelOffset(), mpu_.getZAccelOffset()},
+          {mpu_.getXGyroOffset(), mpu_.getYGyroOffset(), mpu_.getZGyroOffset()}};
+}
+
+void Imu::writeOffsets(const ImuOffsets &offsets) {
+  mpu_.setXAccelOffset(offsets.accel[0]);
+  mpu_.setYAccelOffset(offsets.accel[1]);
+  mpu_.setZAccelOffset(offsets.accel[2]);
+  mpu_.setXGyroOffset(offsets.gyro[0]);
+  mpu_.setYGyroOffset(offsets.gyro[1]);
+  mpu_.setZGyroOffset(offsets.gyro[2]);
+}
+
+bool Imu::offsetsAreApplied(const ImuOffsets &expected) {
+  const ImuOffsets actual = readOffsets();
+  return actual.accel == expected.accel && actual.gyro == expected.gyro;
 }
 
 bool Imu::getYPR(float &yaw, float &pitch, float &roll) {
   // Polling: get latest packet from FIFO
+  uint8_t fifoBuffer[64];
   if (mpu_.dmpGetCurrentFIFOPacket(fifoBuffer)) {
+    Quaternion q;
+    VectorFloat gravity;
+    float ypr[3];
     mpu_.dmpGetQuaternion(&q, fifoBuffer);
     mpu_.dmpGetGravity(&gravity, &q);
     mpu_.dmpGetYawPitchRoll(ypr, &q, &gravity);
+    if (!isfinite(ypr[0]) || !isfinite(ypr[1]) || !isfinite(ypr[2])) {
+      return false;
+    }
 
     yaw   = ypr[0];  // radians
     pitch = ypr[1];  // radians

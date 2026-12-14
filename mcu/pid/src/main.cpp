@@ -1,56 +1,343 @@
+#include <Arduino.h>
+#include <PID_v1.h>
+#include <Preferences.h>
+#include <cmath>
+
+#include "ble.h"
 #include "config.h"
 #include "dc_motor.h"
 #include "imu.h"
-#include <PID_v1.h>
 #include "state.h"
 #include "timer.h"
-#include "ble.h"
-#include "target.h"
 
-int timeControl;
+namespace {
+constexpr ImuOffsets kDefaultOffsets{{X_ACCEL_OFFSET, Y_ACCEL_OFFSET, Z_ACCEL_OFFSET},
+                                     {X_GYRO_OFFSET, Y_GYRO_OFFSET, Z_GYRO_OFFSET}};
+constexpr PitchGains kDefaultGains{KP_PITCH, KI_PITCH, KD_PITCH};
+constexpr Target kNeutralTarget{kUprightPitch, 0.0f};
+constexpr uint32_t kImuTimeoutMs = 100;
+constexpr uint32_t kTuningTimeoutMs = 1500;
+constexpr uint32_t kPulseHalfMs = 600;
+constexpr float kPulsePitch = 0.035f;
+constexpr float kTuningStartLimit = 0.15f;
+constexpr float kTuningStopLimit = 0.30f;
 
-State *state;
-Imu *imu;
-Motors *motors;
+struct TuneSession {
+  bool active = false;
+  bool pulsing = false;
+  uint32_t connection = 0;
+  uint32_t heartbeat = 0;
+  uint32_t pulseStart = 0;
+  uint32_t saturatedSince = 0;
+  PitchGains previous{};
+};
 
+State state;
+Imu imu;
+Motors motors;
+Preferences storage;
+TuneSession tune;
+ImuOffsets imuOffsets = kDefaultOffsets;
+PitchGains gains = kDefaultGains;
+Target target = kNeutralTarget;
 bool enabled = false;
-Target target = {0, 0};
+bool imuReady = false;
+bool hasSample = false;
+bool storageReady = false;
+uint32_t sampleMs = 0;
 
-double yawInput, yawOutput, yawSetpoint;
-double pitchInput, pitchOutput, pitchSetpoint;
-
-PID yawControl(&yawInput, &yawOutput, &yawSetpoint, KP_YAW, KI_YAW, KD_YAW, DIRECT);
+double pitchInput = 0;
+double pitchOutput = 0;
+double pitchSetpoint = kUprightPitch;
 PID pitchControl(&pitchInput, &pitchOutput, &pitchSetpoint, KP_PITCH, KI_PITCH, KD_PITCH, DIRECT);
 
+bool validGains(const PitchGains &candidate) {
+  return std::isfinite(candidate.kp) && candidate.kp > 0 && candidate.kp <= 5000 &&
+         std::isfinite(candidate.ki) && candidate.ki >= 0 && candidate.ki <= 50000 &&
+         std::isfinite(candidate.kd) && candidate.kd >= 0 && candidate.kd <= 100;
+}
+
+void applyGains(const PitchGains &candidate) {
+  gains = candidate;
+  pitchControl.SetTunings(gains.kp, gains.ki, gains.kd);
+}
+
+void stopMotors() {
+  motors.stop();
+  pitchControl.SetMode(MANUAL);
+  pitchOutput = 0;
+}
+
+bool imuFresh(uint32_t now) {
+  return imuReady && hasSample && now - sampleMs <= kImuTimeoutMs;
+}
+
+uint8_t tuningFlags(uint32_t now) {
+  uint8_t flags = 0;
+  if (enabled) flags |= tuneEnabled;
+  if (imuFresh(now)) flags |= tuneImuReady;
+  if (tune.active) flags |= tuneActive;
+  if (tune.pulsing) flags |= tunePulse;
+  return flags;
+}
+
+float pitchError() { return state.pitch - kUprightPitch; }
+
+void endTune() {
+  tune = {};
+  enabled = false;
+  stopMotors();
+  pitchSetpoint = kUprightPitch;
+  target = kNeutralTarget;
+  bleClearTarget();
+}
+
+void abortTune(const char *reason, uint32_t now) {
+  applyGains(tune.previous);
+  endTune();
+  Serial.println(reason);
+  bleTuneTelemetry(tuningFlags(now), pitchError(), 0, sampleMs);
+}
+
+void checkTune(uint32_t now) {
+  if (!tune.active) {
+    return;
+  }
+  if (!enabled || !imuFresh(now) || std::abs(pitchError()) > kTuningStopLimit ||
+      !bleConnected() || tune.connection != bleConnection() ||
+      now - tune.heartbeat >= kTuningTimeoutMs) {
+    abortTune("PID tuning stopped. Previous gains restored and motors disabled.", now);
+  } else if (tune.pulsing && now - tune.pulseStart >= 2 * kPulseHalfMs) {
+    tune.pulsing = false;
+  }
+}
+
+TuneResult handleTune(const TuneCommand &command, uint32_t now) {
+  if (command.opcode == 'R') {
+    return TuneResult::ok;
+  }
+  if (command.opcode == 'B') {
+    if (tune.active || !enabled || !imuFresh(now) || std::abs(pitchError()) > kTuningStartLimit) {
+      return TuneResult::notReady;
+    }
+    tune.active = true;
+    tune.connection = command.connection;
+    tune.heartbeat = now;
+    tune.previous = gains;
+    target = kNeutralTarget;
+    bleClearTarget();
+    Serial.println("Pitch PID tuning started.");
+    return TuneResult::ok;
+  }
+  if (!tune.active || tune.connection != command.connection) {
+    return TuneResult::inactive;
+  }
+  if (command.opcode == 'X') {
+    abortTune("PID tuning canceled. Previous gains restored and motors disabled.", now);
+    return TuneResult::ok;
+  }
+  if (tune.pulsing) {
+    return TuneResult::notReady;
+  }
+  switch (command.opcode) {
+    case 'G':
+      if (!validGains(command.gains)) {
+        return TuneResult::invalid;
+      }
+      applyGains(command.gains);
+      return TuneResult::ok;
+    case 'E':
+      if (std::abs(pitchError()) > kTuningStartLimit) {
+        return TuneResult::notReady;
+      }
+      tune.pulsing = true;
+      tune.pulseStart = now;
+      return TuneResult::ok;
+    case 'K':
+    case 'S': {
+      if (std::abs(pitchError()) > kTuningStartLimit) {
+        return TuneResult::notReady;
+      }
+      const PitchGains previous = tune.previous;
+      endTune(); // Flash writes run with motor outputs stopped.
+      if (command.opcode == 'S' &&
+          (!storageReady || storage.putBytes("pitch-pid", &gains, sizeof(gains)) != sizeof(gains))) {
+        applyGains(previous);
+        Serial.println("PID save failed. Previous gains restored.");
+        return TuneResult::saveFailed;
+      }
+      Serial.printf("PID tuning complete. P %.3f I %.3f D %.3f\n", gains.kp, gains.ki, gains.kd);
+      return TuneResult::ok;
+    }
+    default:
+      return TuneResult::invalid;
+  }
+}
+
+void serviceBle(uint32_t now) {
+  static uint32_t lastConnection = 0;
+  if (lastConnection != bleConnection()) {
+    lastConnection = bleConnection();
+    target = kNeutralTarget;
+  }
+
+  TuneCommand command;
+  while (bleReadTuneCommand(command)) {
+    if (!bleConnected() || command.connection != bleConnection()) {
+      continue;
+    }
+    if (command.opcode == 'H') {
+      if (tune.active && tune.connection == command.connection) {
+        tune.heartbeat = now;
+      }
+    } else {
+      const TuneResult result = handleTune(command, now);
+      bleTuneReply(command, result, tuningFlags(now), gains);
+    }
+  }
+  if (!tune.active && bleConnected()) {
+    bleReadTarget(target);
+  }
+}
+
+void checkLeds() {
+  constexpr uint8_t pins[]{PIN_LEDR, PIN_LEDG, PIN_LEDB};
+  for (const uint8_t pin : pins) {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, LOW);
+  }
+  for (int pass = 0; pass < 2; ++pass) {
+    for (const uint8_t pin : pins) {
+      digitalWrite(pin, HIGH);
+      delay(70);
+      digitalWrite(pin, LOW);
+    }
+  }
+}
+
+void handleEnableButton(uint32_t now, bool reset = false) {
+  static int stable = digitalRead(PIN_ENABLE_BUTTON);
+  static int lastRead = stable;
+  static uint32_t changedAt = now;
+  const int reading = digitalRead(PIN_ENABLE_BUTTON);
+  if (reset) {
+    stable = lastRead = reading;
+    changedAt = now;
+    return;
+  }
+  if (reading != lastRead) {
+    lastRead = reading;
+    changedAt = now;
+  }
+  if (reading != stable && now - changedAt >= 40) {
+    stable = reading;
+    if (stable == LOW) {
+      enabled = !enabled && imuFresh(now);
+    }
+  }
+}
+
+void runImuCalibration() {
+  if (enabled || tune.active || !imuReady) {
+    Serial.println("Stop the motors with the enable button and check the IMU before calibrating.");
+    return;
+  }
+  stopMotors();
+  ImuOffsets candidate;
+  if (imu.calibrate(candidate) && imu.startDmp(candidate)) {
+    imuOffsets = candidate;
+    if (storageReady && storage.putBytes("imu-offsets", &imuOffsets, sizeof(imuOffsets)) == sizeof(imuOffsets)) {
+      Serial.println("IMU offsets saved on the ESP32.");
+    } else {
+      Serial.println("IMU offsets are active until reset. Flash storage write failed.");
+    }
+  } else {
+    imuReady = imu.startDmp(imuOffsets);
+    if (imuReady) {
+      Serial.println("Previous IMU offsets restored.");
+    }
+  }
+  hasSample = false;
+  target = kNeutralTarget;
+  bleClearTarget();
+  handleEnableButton(millis(), true);
+}
+
+void updateMotors(uint32_t now, bool freshReading) {
+  if (!enabled || !imuFresh(now) || !state.isPitchWithinRange()) {
+    stopMotors();
+    return;
+  }
+  if (!freshReading) {
+    return;
+  }
+
+  pitchInput = state.pitch;
+  pitchSetpoint = tune.active ? kUprightPitch : target.pitch;
+  if (tune.pulsing) {
+    pitchSetpoint += now - tune.pulseStart < kPulseHalfMs ? kPulsePitch : -kPulsePitch;
+  }
+  pitchControl.SetMode(AUTOMATIC);
+  pitchControl.Compute();
+
+  if (tune.active && std::abs(pitchOutput) >= 254) {
+    if (tune.saturatedSince == 0) {
+      tune.saturatedSince = now;
+    } else if (now - tune.saturatedSince >= 350) {
+      abortTune("PID tuning stopped after sustained PWM saturation.", now);
+      return;
+    }
+  } else {
+    tune.saturatedSince = 0;
+  }
+
+  const int turn = tune.active ? 0 : static_cast<int>(target.yaw);
+  motors.leftMotor(pitchOutput - turn);
+  motors.rightMotor(pitchOutput + turn);
+}
+
+void report(uint32_t now, bool freshReading) {
+  static uint32_t lastTelemetry = 0;
+  static uint32_t lastSerial = 0;
+  if (freshReading && now - lastTelemetry >= 40) {
+    lastTelemetry = now;
+    bleTuneTelemetry(tuningFlags(now), pitchError(), pitchOutput, sampleMs);
+  }
+  if (freshReading && now - lastSerial >= 100) {
+    lastSerial = now;
+    Serial.printf("Pitch estimate: %.4f rad (%.2f deg), target %.4f rad, PWM %.0f\n",
+                  state.pitch, state.pitch * RAD_TO_DEG, pitchSetpoint, pitchOutput);
+  }
+}
+} // namespace
+
 void setup() {
-  // UART PC connection
-  Serial.begin(115200);
-
-  motors = new Motors();
-  motors->init();
-
-  imu = new Imu();
-  imu->setup();
-
-  state = new State();
-  state->pitch = 0;
-
-  timerInit();
-
-  // Angle initialization
-  timeControl = micros();
-
-  pinMode(PIN_LEDR, OUTPUT);
-  pinMode(PIN_LEDG, OUTPUT);
-  pinMode(PIN_LEDB, OUTPUT);
+  Serial.begin(115200, SERIAL_8N1);
   pinMode(PIN_ENABLE_BUTTON, INPUT_PULLUP);
+  motors.init();
+  checkLeds();
 
-  bleInit();
-
-  yawControl.SetOutputLimits(-255, 255);
+  storageReady = storage.begin("balancio", false);
+  if (storageReady) {
+    ImuOffsets savedOffsets;
+    PitchGains savedGains;
+    if (storage.getBytesLength("imu-offsets") == sizeof(savedOffsets) &&
+        storage.getBytes("imu-offsets", &savedOffsets, sizeof(savedOffsets)) == sizeof(savedOffsets)) {
+      imuOffsets = savedOffsets;
+    }
+    if (storage.getBytesLength("pitch-pid") == sizeof(savedGains) &&
+        storage.getBytes("pitch-pid", &savedGains, sizeof(savedGains)) == sizeof(savedGains) &&
+        validGains(savedGains)) {
+      gains = savedGains;
+    }
+  }
+  imuReady = imu.setup(imuOffsets);
   pitchControl.SetOutputLimits(-255, 255);
-  yawControl.SetSampleTime(5);
   pitchControl.SetSampleTime(5);
+  applyGains(gains);
+  bleInit();
+  timerInit();
+  Serial.println("Balancio ready. Send C to calibrate the IMU with the motors disabled.");
 }
 
 void loop() {
@@ -59,71 +346,30 @@ void loop() {
   }
   controlFlag = false;
 
-  if (digitalRead(PIN_ENABLE_BUTTON) == 0) {
-    enabled = !enabled;
-    delay(200);
+  float unused;
+  const bool freshReading = imuReady && imu.getYPR(state.yaw, unused, state.pitch);
+  const uint32_t now = millis();
+  if (freshReading) {
+    hasSample = true;
+    sampleMs = now;
   }
-
-  if (!enabled) {
-    motors->stop();
-    digitalWrite(PIN_LEDR, LOW);
-    return;
+  handleEnableButton(now);
+  if (!imuFresh(now)) {
+    enabled = false;
   }
+  checkTune(now);
+  serviceBle(now);
+  updateMotors(now, freshReading);
 
-  float unused = 0.0f;
-  imu->getYPR(state->yaw, unused, state->pitch);
-
-  if (!state->isPitchWithinRange()) {
-    bleNotifyStatus(true);
-    motors->stop();
-    target.yaw = state->yaw;
-
-    // Reset PID
-    digitalWrite(PIN_LEDR, HIGH);
-    yawControl.SetMode(MANUAL);
-    pitchControl.SetMode(MANUAL);
-  } else {
-    yawControl.SetMode(AUTOMATIC);
-    pitchControl.SetMode(AUTOMATIC);
-    bleNotifyStatus(false);
-    //target.pitch = 1.5707;
-
-    bleUpdateTarget(&target);
-
-    /*float p, i, d;
-    bleUpdateTarget(&p, &i, &d);
-    pitchControl.SetTunings(p, i, d);*/
-
-    pitchSetpoint = target.pitch;
-    yawSetpoint = target.yaw;
-
-    pitchInput = state->pitch;
-    yawInput = state->yaw;
-
-    pitchControl.Compute();
-    yawControl.Compute();
-
-    float pwm = pitchOutput;
-    yawOutput = target.yaw;
-
-    motors->leftMotor(pwm - int(yawOutput));  // -255 to 255
-    motors->rightMotor(pwm + int(yawOutput)); // -255 to 255
-
-    //bleSendParams (state->pitch, pwm);
-
-    digitalWrite(PIN_LEDR, LOW);
+  const bool fallen = hasSample && !state.isPitchWithinRange();
+  if (enabled) {
+    bleNotifyStatus(fallen);
   }
+  digitalWrite(PIN_LEDR, enabled && fallen ? HIGH : LOW);
+  report(now, freshReading);
 
-  Serial.print("  targetPitch: ");
-  Serial.print(target.pitch);
-  Serial.print("  targetYaw: ");
-  Serial.print(target.yaw);
-  Serial.print(" pitch: ");
-  Serial.print(state->pitch);
-  Serial.print(" yaw: ");
-  Serial.print(state->yaw);
-  Serial.print(" Loop time: ");
-  Serial.println(micros() - timeControl);
-
-  timeControl = micros();
+  const int key = Serial.read();
+  if (key == 'c' || key == 'C') {
+    runImuCalibration();
+  }
 }
