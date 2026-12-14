@@ -269,6 +269,7 @@ void updateMotors(uint32_t now, bool freshReading) {
     return;
   }
   if (!freshReading) {
+    motors.refresh(now);
     return;
   }
 
@@ -292,8 +293,7 @@ void updateMotors(uint32_t now, bool freshReading) {
   }
 
   const int turn = tune.active ? 0 : static_cast<int>(target.yaw);
-  motors.leftMotor(pitchOutput - turn);
-  motors.rightMotor(pitchOutput + turn);
+  motors.drive(pitchOutput - turn, pitchOutput + turn, now, turn == 0);
 }
 
 void report(uint32_t now, bool freshReading) {
@@ -301,12 +301,17 @@ void report(uint32_t now, bool freshReading) {
   static uint32_t lastSerial = 0;
   if (freshReading && now - lastTelemetry >= 40) {
     lastTelemetry = now;
-    bleTuneTelemetry(tuningFlags(now), pitchError(), pitchOutput, sampleMs);
+    const float motorPwm = (motors.leftOutput().pwm + motors.rightOutput().pwm) / 2.0f;
+    bleTuneTelemetry(tuningFlags(now), pitchError(), motorPwm, sampleMs);
   }
   if (freshReading && now - lastSerial >= 100) {
     lastSerial = now;
-    Serial.printf("Pitch estimate: %.4f rad (%.2f deg), target %.4f rad, PWM %.0f\n",
-                  state.pitch, state.pitch * RAD_TO_DEG, pitchSetpoint, pitchOutput);
+    const auto left = motors.leftOutput();
+    const auto right = motors.rightOutput();
+    Serial.printf("Pitch estimate: %.4f rad (%.2f deg), target %.4f, PWM req/L/R %.0f/%d/%d, flips L/R %lu/%lu, t=%lu\n",
+                  state.pitch, state.pitch * RAD_TO_DEG, pitchSetpoint, pitchOutput,
+                  left.pwm, right.pwm, static_cast<unsigned long>(left.reversals),
+                  static_cast<unsigned long>(right.reversals), static_cast<unsigned long>(now));
   }
 }
 } // namespace
@@ -337,7 +342,7 @@ void setup() {
   applyGains(gains);
   bleInit();
   timerInit();
-  Serial.println("Balancio ready. Send C to calibrate the IMU with the motors disabled.");
+  Serial.println("Balancio ready. With motors disabled, send C for IMU calibration or B for reversal assist.");
 }
 
 void loop() {
@@ -371,5 +376,11 @@ void loop() {
   const int key = Serial.read();
   if (key == 'c' || key == 'C') {
     runImuCalibration();
+  } else if (key == 'b' || key == 'B') {
+    if (enabled || tune.active) {
+      Serial.println("Disable the motors before adjusting reversal assist.");
+    } else {
+      Serial.printf("Reversal assist: +%d PWM (0 = off).\n", motors.cycleReversalAssist());
+    }
   }
 }

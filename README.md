@@ -36,3 +36,9 @@ python pc/pid_tuner.py --address <robot-address> --save
 - If the robot falls during the baseline test, the tuner pauses and retries the baseline after you re-enable the motors. Start from gains that can keep it near upright so the script can compare candidate settings.
 
 For normal driving, install `pygame` and `bleak` and run `python pc/control.py`. Set the robot addresses at the top of that script.
+
+## Motor reversals near upright
+
+The serial output reports the PID request and the signed left and right motor PWM under `PWM req/L/R`. `flips L/R` counts sustained command reversals since boot, and `t` is the ESP32 time in milliseconds. Compare those counts and the pitch trace while balancing in place. The IMU measures chassis tilt. Measuring gear play directly requires observing wheel motion relative to the drive side. [Siemens backlash measurement guide](https://docs.tia.siemens.cloud/r/en-us/v21/using-s7-1500-motion-control-s7-1500-s7-1500t/using-s7-1500/s7-1500t-axis-functions-s7-1500-s7-1500t/axis-functions-s7-1500-s7-1500t/mechanics-s7-1500-s7-1500t/backlash-compensation-s7-1500-s7-1500t)
+
+The firmware sends small PWM requests directly to the driver. If the robot still rocks when the motors reverse, disable the motors and send `B` in YAT to cycle the short reversal assist through 0, 4, 8, 12, and 16 PWM counts. It starts at 0 after every reset. Compare one step at a time with the same PID gains and use the smallest setting that improves the pitch trace. The boost tapers over 20 ms after a sustained reversal and applies to low motor commands while the steering command is zero. Too much compensation can itself contribute to oscillation. [Experimental study of drivetrain-friction compensation on a balancing robot](https://www.eng.yale.edu/grablab/pubs/vasudevan2013.pdf)

@@ -1,121 +1,134 @@
 #include "dc_motor.h"
 #include "config.h"
+
 #include <algorithm>
+#include <cstdlib>
 #include <esp32-hal-gpio.h>
+#include <esp32-hal-ledc.h>
 
-#define L_CHANNEL 0
-#define R_CHANNEL 1
+namespace {
+constexpr int kMaxPwm = 255;
+constexpr int kPwmFrequency = 200;
+constexpr int kMinReversalPwm = 12;
+constexpr int kMaxAssistDemand = 90;
+constexpr uint32_t kDirectionConfirmMs = 10;
+constexpr uint32_t kIdleResetMs = 100;
+constexpr uint32_t kAssistDurationMs = 20;
+constexpr uint32_t kAssistCooldownMs = 120;
+constexpr int kAssistStep = 4;
+constexpr int kMaxAssist = 16;
 
-Motors::Motors() {}
+int limitPwm(int pwm) {
+  return std::max(-kMaxPwm, std::min(pwm, kMaxPwm));
+}
+} // namespace
 
-Motors::~Motors() { stop(); }
+Motors::Motors()
+    : left_{PIN_ENA, PIN_IN2, PIN_IN1, 0}, right_{PIN_ENB, PIN_IN3, PIN_IN4, 1} {}
 
-void Motors::init() const {
-  // Pins configuration
-  pinMode(PIN_IN1, OUTPUT);
-  pinMode(PIN_IN2, OUTPUT);
-  pinMode(PIN_IN3, OUTPUT);
-  pinMode(PIN_IN4, OUTPUT);
+void Motors::Wheel::init() {
+  pinMode(forwardPin, OUTPUT);
+  pinMode(reversePin, OUTPUT);
+  digitalWrite(forwardPin, LOW);
+  digitalWrite(reversePin, LOW);
+  ledcSetup(channel, kPwmFrequency, 8);
+  ledcAttachPin(enablePin, channel);
+  ledcWrite(channel, 0);
+}
 
-  // Start with stopped motor
+void Motors::init() {
+  left_.init();
+  right_.init();
   stop();
+}
 
-  // PWM
-  ledcAttachPin(PIN_ENA, L_CHANNEL); // (Pin, Channel)
-  ledcAttachPin(PIN_ENB, R_CHANNEL); // (Pin, Channel)
-  ledcSetup(L_CHANNEL, pwmFrequency,
-            8); // (Channel, PWM frequency, bits resolution)
-  ledcSetup(R_CHANNEL, pwmFrequency,
-            8);            // (Channel, PWM frequency, bits resolution)
-  ledcWrite(L_CHANNEL, 0); // (channel, bits)
-  ledcWrite(R_CHANNEL, 0); // (channel, bits)
+void Motors::Wheel::apply(int pwm) {
+  pwm = limitPwm(pwm);
+  if (pwm == output.pwm) {
+    return;
+  }
+
+  if (pwm == 0 || output.pwm == 0 || (pwm > 0) != (output.pwm > 0)) {
+    ledcWrite(channel, 0);
+    // Release the old direction before asserting the opposite input.
+    digitalWrite(forwardPin, LOW);
+    digitalWrite(reversePin, LOW);
+    if (pwm != 0) {
+      digitalWrite(pwm > 0 ? forwardPin : reversePin, HIGH);
+    }
+  }
+  if (pwm != 0) {
+    ledcWrite(channel, std::abs(pwm));
+  }
+  output.pwm = pwm;
+}
+
+void Motors::Wheel::stop() {
+  requested = 0;
+  direction = pendingDirection = assistDirection = 0;
+  apply(0);
 }
 
 void Motors::stop() {
-  digitalWrite(PIN_IN1, LOW);
-  digitalWrite(PIN_IN2, LOW);
-  digitalWrite(PIN_IN3, LOW);
-  digitalWrite(PIN_IN4, LOW);
+  left_.stop();
+  right_.stop();
 }
 
-void Motors::bwdLeftMotor(int pwm) {
-  // PWM 8 bits int --> [0; 255]
-  digitalWrite(PIN_IN1, HIGH);
-  digitalWrite(PIN_IN2, LOW);
-  ledcWrite(L_CHANNEL, pwm);
-}
-
-void Motors::bwdRightMotor(int pwm) {
-  // PWM 8 bits int --> [0; 255]
-  digitalWrite(PIN_IN3, LOW);
-  digitalWrite(PIN_IN4, HIGH);
-  ledcWrite(R_CHANNEL, pwm);
-}
-
-void Motors::fwdLeftMotor(int pwm) {
-  // PWM 8 bits int --> [0; 255].
-  digitalWrite(PIN_IN1, LOW);
-  digitalWrite(PIN_IN2, HIGH);
-  ledcWrite(L_CHANNEL, pwm);
-}
-
-void Motors::fwdRightMotor(int pwm) {
-  // PWM 8 bits int --> [0; 255].
-  digitalWrite(PIN_IN3, HIGH);
-  digitalWrite(PIN_IN4, LOW);
-  ledcWrite(R_CHANNEL, pwm);
-}
-
-#define MAX_PWM 255
-#define MIN_PWM_THRESHOLD 60  // Adjust this value based on your motor's deadband
-#define DEADBAND_RANGE 40     // Input range considered as "stop" around zero
-
-void Motors::rightMotor(int pwm) {
-  // Limit pwm between -255 and 255
-  pwm = std::max(-MAX_PWM, std::min(pwm, MAX_PWM));
-  
-  // Apply deadband compensation
-  pwm = compensateDeadband(pwm);
-
-  if (pwm >= 0) {
-    fwdRightMotor(pwm);
-  } else {
-    bwdRightMotor(-pwm);
+void Motors::Wheel::command(int pwm, uint32_t now, int assist) {
+  requested = limitPwm(pwm);
+  const int magnitude = std::abs(requested);
+  const int demand = magnitude < kMinReversalPwm ? 0 : (requested > 0 ? 1 : -1);
+  if (demand != pendingDirection) {
+    pendingDirection = demand;
+    directionSince = now;
   }
-}
 
-void Motors::leftMotor(int pwm) {
-  // Limit pwm between -255 and 255
-  pwm = std::max(-MAX_PWM, std::min(pwm, MAX_PWM));
-  
-  // Apply deadband compensation
-  pwm = compensateDeadband(pwm);
-
-  if (pwm >= 0) {
-    fwdLeftMotor(pwm);
-  } else {
-    bwdLeftMotor(-pwm);
+  // Small commands still reach the motor. The threshold only filters reversal detection.
+  if (assist == 0 || demand != assistDirection || magnitude > kMaxAssistDemand) {
+    assistDirection = 0;
   }
-}
-
-int Motors::compensateDeadband(int pwm) {
-  // Handle deadband around zero
-  if (abs(pwm) <= DEADBAND_RANGE) {
-    return 0;  // Stop motor for small inputs
+  if (demand == 0) {
+    if (now - directionSince >= kIdleResetMs) {
+      direction = 0;
+    }
+  } else if (demand != direction && now - directionSince >= kDirectionConfirmMs) {
+    if (direction != 0) {
+      ++output.reversals;
+      if (assist > 0 && magnitude <= kMaxAssistDemand && now - lastAssist >= kAssistCooldownMs) {
+        assistDirection = demand;
+        lastAssist = now;
+      }
+    }
+    direction = demand;
   }
-  
-  /*// Map non-zero inputs to effective PWM range
-  if (pwm > 0) {
-    // Map positive inputs from (DEADBAND_RANGE, MAX_PWM] to [MIN_PWM_THRESHOLD, MAX_PWM]
-    return map(pwm, DEADBAND_RANGE + 1, MAX_PWM, MIN_PWM_THRESHOLD, MAX_PWM);
-  } else {
-    // Map negative inputs from [-MAX_PWM, -DEADBAND_RANGE) to [-MAX_PWM, -MIN_PWM_THRESHOLD]
-    return -map(-pwm, DEADBAND_RANGE + 1, MAX_PWM, MIN_PWM_THRESHOLD, MAX_PWM);
-  }*/
- return pwm;
+
+  refresh(now, assist);
 }
 
-// Helper function for linear mapping
-int Motors::map(int value, int fromLow, int fromHigh, int toLow, int toHigh) {
-  return toLow + (long)(value - fromLow) * (toHigh - toLow) / (fromHigh - fromLow);
+void Motors::Wheel::refresh(uint32_t now, int assist) {
+  const uint32_t elapsed = now - lastAssist;
+  int extra = 0;
+  if (assistDirection != 0 && elapsed < kAssistDurationMs) {
+    const int remaining = static_cast<int>(kAssistDurationMs - elapsed);
+    extra = assist * remaining / static_cast<int>(kAssistDurationMs);
+  } else {
+    assistDirection = 0;
+  }
+  apply(requested + assistDirection * extra);
+}
+
+void Motors::drive(int leftPwm, int rightPwm, uint32_t now, bool assistAllowed) {
+  const int assist = assistAllowed ? reversalAssist_ : 0;
+  left_.command(leftPwm, now, assist);
+  right_.command(rightPwm, now, assist);
+}
+
+void Motors::refresh(uint32_t now) {
+  left_.refresh(now, reversalAssist_);
+  right_.refresh(now, reversalAssist_);
+}
+
+int Motors::cycleReversalAssist() {
+  reversalAssist_ = (reversalAssist_ + kAssistStep) % (kMaxAssist + kAssistStep);
+  return reversalAssist_;
 }
