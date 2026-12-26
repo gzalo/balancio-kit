@@ -13,7 +13,7 @@ struct BalanceTuning {
   float adaptation;                  // Of that lean, to a lasting position error [rad/s per m]
   bool filterUpright;                // The filter's model takes the lean relative to it
   float realPerEstimated;            // Distance. The filter overestimates it.
-  float turnDuty;                    // Added to one wheel and taken from the other to turn on the spot
+  float turnDuty;                    // Added to one wheel and taken from the other to turn
   BalanceFilter filter;
 };
 constexpr BalanceTuning kLqrTuning = {
@@ -23,7 +23,7 @@ constexpr BalanceTuning kLqrTuning = {
      {{0.033442238f, 0.0010295734f}, {0.016370173f, 0.0083645761f}, {0.0041182937f, 0.96377251f}}}};
 // Tuned on simulated robots with the play of the real gears, about 8 degrees each way at the wheel.
 constexpr BalanceTuning kMpcTuning = {
-    0.0434f, 0, 0.15f, 0.07f, 0.16f, 0.005f, true, 0.66f, 0.08f, mpc_weights::kFilter};
+    0.0434f, 0, 0.15f, 0.07f, 0.16f, 0.005f, true, 0.60f, 0.03f, mpc_weights::kFilter};
 
 // Balancing at 100 Hz with a Kalman filter and either an LQR or the MPC of mpc.h, from the raw gyro and
 // accelerometer.
@@ -66,8 +66,7 @@ public:
     x_[1] = 0;
     x_[2] = rate_;
     position_ = aside_ = remaining_ = target_ = travelled_ = heading_ = 0;
-    headingTarget_ = turnRemaining_ = turnRate_ = 0;
-    moves_ = rest_ = 0;
+    headingTarget_ = done_ = straight_ = 0;
     balanceLean_ = tuning_->balanceLean;
     std::fill(sent_, sent_ + 3, 0.0f);
     std::fill(applied_, applied_ + 4, Duty{0, 0});
@@ -77,24 +76,29 @@ public:
   // Drive this far [m] from here.
   void drive(float distance) { remaining_ = distance / tuning_->realPerEstimated; }
 
-  // Turn this far [rad] on the spot, left positive.
-  void turn(float angle) { turnRemaining_ = angle; }
-
-  // Drive a square to the left with sides this long [m], stopping to turn at the corners.
+  // Drive a square to the left with rounded corners, this wide [m], and end where it started. It starts
+  // at the end of a corner.
   void square(float side) {
-    side_ = side;
-    moves_ = 8;
-    rest_ = 0;
+    straight_ = side - 2 * kCornerRadius - kCornerRamp;
+    done_ = 0;
+    drive(lap());
   }
 
-  bool moving() const { return moves_ > 0 || remaining_ != 0 || turnRemaining_ != 0; }
+  float lap() const { return 4 * (straight_ + kCorner); }
+
+  bool moving() const { return remaining_ != 0; }
+
+  // Of the path [1/m, left positive], after this distance. It ramps up and down in the corners.
+  float curvature(float distance) const {
+    if (straight_ <= 0) return 0;
+    const float corner = std::fmod(distance, straight_ + kCorner) - straight_;
+    const float inside = std::min(corner, kCorner - corner) / kCornerRamp;
+    return std::max(0.0f, std::min(inside, 1.0f)) / kCornerRadius;
+  }
 
   // With an MPC, it decides the duties. Reset both before a run.
   Duty step(Mpc *mpc = nullptr) {
-    nextMove();
-    const float move = advance(target_, remaining_, kSpeed, kAccel);
-    const float turned = advance(turnRate_, turnRemaining_, kTurnRate, kTurnAccel);
-    headingTarget_ += turned;
+    const float move = advance(target_, remaining_);
     // The duty that keeps the wheels at the target speed; feedback acts on the difference.
     const float cruise = target_ * kDutyPerSpeed + kFriction * std::tanh(target_ / 0.03f);
     // Gear friction takes part of the duty, against the wheel's motion.
@@ -109,10 +113,12 @@ public:
     const float e0 = lean_ - p[0], e1 = rate_ - p[2];
     for (int i = 0; i < 3; ++i) x_[i] = p[i] + filter.l[i][0] * e0 + filter.l[i][1] * e1;
     travelled_ += x_[1] * kDt;
-    // Where the robot is from where it should be, along and across the direction it should have.
-    const float off = heading_ - headingTarget_, along = position_ + turned * aside_;
-    aside_ = std::max(-0.5f, std::min(aside_ - turned * position_ + x_[1] * kDt * std::sin(off), 0.5f));
-    position_ = std::max(-0.5f, std::min(along + x_[1] * kDt * std::cos(off) - move, 0.5f));
+    // Follow the path from where the robot is on it, not from where it should be: it would cut the corners
+    // when it is late. position_ is how far it is ahead, aside_ how far to the left of the path.
+    const float off = heading_ - headingTarget_, along = x_[1] * kDt * std::cos(off);
+    headingTarget_ += turn(done_, along);
+    aside_ = std::max(-0.5f, std::min(aside_ + x_[1] * kDt * std::sin(off), 0.5f));
+    position_ = std::max(-0.5f, std::min(position_ + along - move, 0.5f));
     // A lasting position error means the balance point is off.
     const float most = tuning_->maxBalanceLean;
     balanceLean_ = std::max(-most, std::min(balanceLean_ - tuning_->adaptation * position_ * kDt, most));
@@ -126,23 +132,24 @@ public:
   float speed() const { return x_[1]; }
   float travelled() const { return travelled_ * tuning_->realPerEstimated; }
   float heading() const { return heading_; }
+  float headingError() const { return heading_ - headingWanted(); }
 
 private:
-  void nextMove() {
-    if (moves_ == 0 || remaining_ != 0 || turnRemaining_ != 0 || ++rest_ < kRest) return;
-    rest_ = 0;
-    if (moves_-- % 2 == 0) drive(side_);
-    else turn(1.5708f);
-  }
-
-  // One sample of a speed profile: speed up and brake at accel, so that it stops where asked.
-  static float advance(float &speed, float &remaining, float most, float accel) {
-    const float top = std::min(most, std::sqrt(2 * accel * std::fabs(remaining)));
+  // One sample of the speed profile: speed up and brake at kAccel, so that it stops where asked.
+  static float advance(float &speed, float &remaining) {
+    const float top = std::min(kSpeed, std::sqrt(2 * kAccel * std::fabs(remaining)));
     const float wanted = std::fabs(remaining) < 0.002f ? 0.0f : std::copysign(top, remaining);
-    speed += std::max(-accel * kDt, std::min(wanted - speed, accel * kDt));
+    speed += std::max(-kAccel * kDt, std::min(wanted - speed, kAccel * kDt));
     const float move = speed * kDt;
     remaining = wanted == 0 && speed == 0 ? 0 : remaining - move;
     return move;
+  }
+
+  // The change of heading of the path along that move.
+  float turn(float &done, float move) const {
+    const float real = move * tuning_->realPerEstimated;
+    done += real;
+    return curvature(done) * real;
   }
 
   // The heading that brings it back to its line while it drives.
@@ -154,10 +161,12 @@ private:
     // The duty chosen now acts in 3 samples: predict the state until then with the duties on their way.
     float x[Mpc::NX] = {position_, x_[0] - balanceLean_, heading_, x_[1], x_[2], yawRate_};
     float target = target_, remaining = remaining_, ahead = 0;
-    float turnRate = turnRate_, turnRemaining = turnRemaining_, turnAhead = headingWanted();
+    float done = done_, turnRate = 0, turnAhead = headingWanted();
     const auto advanceAll = [&] {
-      ahead += advance(target, remaining, kSpeed, kAccel);
-      turnAhead += advance(turnRate, turnRemaining, kTurnRate, kTurnAccel);
+      const float move = advance(target, remaining), turned = turn(done, move);
+      ahead += move;
+      turnAhead += turned;
+      turnRate = turned / kDt;
     };
     for (int i = 2; i >= 0; --i) {
       const float lost = friction(x[3] / 0.033f - x[4]);
@@ -168,6 +177,7 @@ private:
       advanceAll();
     }
     float ref[Mpc::N + 1][Mpc::NX]{};
+    const float turning = tuning_->turnDuty * std::tanh(turnRate / 0.2f);
     const float cruise = target * kDutyPerSpeed;
     const float moving = (tuning_->friction - tuning_->compensation) * std::tanh(target / 0.03f);
     for (int k = 0; k <= Mpc::N; ++k) {
@@ -183,7 +193,6 @@ private:
     if (!halfStage_) mpc.shift();
     dither_ = !dither_;
     const float shake = moving + (dither_ ? tuning_->dither : -tuning_->dither);
-    const float turning = tuning_->turnDuty * std::tanh(turnRate_ / 0.2f);
     return {wheel(u[0] + shake - turning), wheel(u[1] + shake + turning)};
   }
 
@@ -210,9 +219,9 @@ private:
 
   static constexpr float kSpeed = 0.15f; // Cruise speed for drive() [m/s]
   static constexpr float kAccel = 0.10f; // [m/s^2]
-  static constexpr float kTurnRate = 0.8f, kTurnAccel = 1.6f; // For turn() [rad/s, rad/s^2]
+  static constexpr float kCornerRadius = 0.15f, kCornerRamp = 0.08f; // Of the curvature [m]
+  static constexpr float kCorner = 1.5708f * kCornerRadius + kCornerRamp; // Length [m]
   static constexpr float kSteer = 3.0f;                       // Towards the line [rad/m]
-  static constexpr int kRest = 100;                           // Samples to settle between moves
   static constexpr float kDutyPerSpeed = 1.0f / (0.033f * 29.6f); // Measured, wheels off the ground
   static constexpr float kDt = 0.01f;
   static constexpr float kFriction = 0.0375f; // Half the measured friction, as duty
@@ -223,8 +232,7 @@ private:
   float bias_ = 0, yawBias_ = 0, lean_ = 0, rate_ = 0, heading_ = 0, yawRate_ = 0;
   float position_ = 0, remaining_ = 0, target_ = 0, travelled_ = 0, balanceLean_ = 0;
   const BalanceTuning *tuning_ = &kLqrTuning;
-  float aside_ = 0, headingTarget_ = 0, turnRemaining_ = 0, turnRate_ = 0, side_ = 0;
-  int moves_ = 0, rest_ = 0; // Left in the square; samples since the last one
+  float aside_ = 0, headingTarget_ = 0, done_ = 0, straight_ = 0;
   float x_[3]{};
   float sent_[3]{};     // LQR feedback duties, newest first
   float feedback_[2]{}; // Last MPC duties, before the friction compensation

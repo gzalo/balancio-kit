@@ -17,23 +17,13 @@ struct Result {
 // Follows a square from 5 s on, and writes "x y heading" [m, rad] every 0.1 s.
 struct SquareResult {
   bool fell = false;
-  double worst = 0, mean = 0; // Distance to the square [m]
+  double worst = 0, mean = 0; // Distance to the path [m]
+  double yaw = 0;             // Rms heading error to the reference [deg]
+  double width = 0;           // Of the driven path, mean of both directions [m]
   double finish = 0;          // Distance from the end to the start [m]
   double heading = 0;         // At the end, from the start [deg]
   double scale = 0;           // Real distance per estimated distance, before the correction
 };
-
-double distanceToSquare(double x, double y, double side) {
-  double best = 1e9;
-  const double corners[5][2] = {{0, 0}, {side, 0}, {side, side}, {0, side}, {0, 0}};
-  for (int i = 0; i < 4; ++i) {
-    const double dx = corners[i + 1][0] - corners[i][0], dy = corners[i + 1][1] - corners[i][1];
-    const double t = ((x - corners[i][0]) * dx + (y - corners[i][1]) * dy) / side / side;
-    const double at = std::max(0.0, std::min(t, 1.0));
-    best = std::min(best, std::hypot(x - corners[i][0] - at * dx, y - corners[i][1] - at * dy));
-  }
-  return best;
-}
 
 Result balance(const RobotParams &p, bool predictive, double seconds, double shove, double side = 0,
                SquareResult *square = nullptr, FILE *out = nullptr) {
@@ -48,6 +38,8 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
   Gear gears[2];
   double px = 0, py = 0, heading = 0, x0 = 0, y0 = 0, heading0 = 0, driven = 0, estimated = 0;
   int samples = 0;
+  double left = 0, right = 0, bottom = 0, top = 0;
+  std::vector<std::pair<double, double>> wanted;
   double x = 0, yawRate = 0, push = 0, forwardAccel = 0, rateAccel = 0;
   std::vector<double> sent[2] = {std::vector<double>(12, 0.0), std::vector<double>(12, 0.0)};
   std::vector<double> leans, rates, path;
@@ -63,6 +55,13 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
     if (shove != 0 && i % 400 == 399) body.rate += i % 800 == 399 ? shove : -shove;
     if (square && i == 500) {
       controller.square(side);
+      double wx = 0, wy = 0, wh = 0;
+      for (double s = 0; s < controller.lap(); s += 0.002) {
+        wanted.push_back({wx, wy});
+        wh += 0.002 * controller.curvature(s + 0.001);
+        wx += 0.002 * std::cos(wh);
+        wy += 0.002 * std::sin(wh);
+      }
       x0 = px, y0 = py, heading0 = heading;
     }
     const auto duty = controller.step(predictive ? &mpc : nullptr);
@@ -93,16 +92,22 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
     }
     if (square && i >= 500) {
       const double dx = px - x0, dy = py - y0, c = std::cos(heading0), s = std::sin(heading0);
-      const double ax = c * dx + s * dy, ay = c * dy - s * dx, away = distanceToSquare(ax, ay, side);
+      const double ax = c * dx + s * dy, ay = c * dy - s * dx;
+      double away = 1e9;
+      for (const auto &w : wanted) away = std::min(away, std::hypot(ax - w.first, ay - w.second));
+      square->yaw += std::pow(controller.headingError() * 57.3, 2);
       square->worst = std::max(square->worst, away);
       square->mean += away;
+      left = std::min(left, ax), right = std::max(right, ax), bottom = std::min(bottom, ay), top = std::max(top, ay);
       ++samples;
       driven += kSample * body.speed;
       estimated += kSample * controller.speed();
       if (out && i % 10 == 0) std::fprintf(out, "%.4f %.4f %.4f\n", ax, ay, heading - heading0);
       if (!controller.moving()) {
         square->mean /= samples;
+        square->yaw = std::sqrt(square->yaw / samples);
         square->finish = std::hypot(ax, ay);
+        square->width = (right - left + top - bottom) / 2;
         square->heading = (heading - heading0) * 57.3 - 360;
         square->scale = driven / estimated;
         return result;
@@ -148,13 +153,13 @@ int main(int argc, char **argv) {
         std::puts("fell");
         continue;
       }
-      std::printf("off the square by %.3f m, at worst %.3f; ends %.3f m and %.1f deg from the start; scale %.2f\n",
-                  r.mean, r.worst, r.finish, r.heading, r.scale);
-      sum.mean += r.mean, sum.worst += r.worst, sum.finish += r.finish, sum.scale += r.scale;
+      std::printf("off the square by %.3f m, at worst %.3f, and by %.1f deg; ends %.3f m and %.1f deg from the start; scale %.2f\n",
+                  r.mean, r.worst, r.yaw, r.finish, r.heading, r.scale);
+      sum.width += r.width, sum.mean += r.mean, sum.worst += r.worst, sum.yaw += r.yaw, sum.finish += r.finish, sum.scale += r.scale;
     }
     const double n = std::max<double>(robots.size() - falls, 1);
-    std::printf("%d of %zu fell; on average off by %.3f m, at worst %.3f, ends %.3f m away, scale %.2f\n", falls,
-                robots.size(), sum.mean / n, sum.worst / n, sum.finish / n, sum.scale / n);
+    std::printf("%d of %zu fell; on average %.3f m wide, off by %.3f m, at worst %.3f, and by %.1f deg, ends %.3f m away, scale %.2f\n", falls,
+                robots.size(), sum.width / n, sum.mean / n, sum.worst / n, sum.yaw / n, sum.finish / n, sum.scale / n);
     return 0;
   }
   const double seconds = argc > 3 ? std::atof(argv[3]) : 25, shove = argc > 4 ? std::atof(argv[4]) : 0;
