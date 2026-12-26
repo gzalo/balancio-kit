@@ -48,6 +48,9 @@ bool hasSample = false;
 bool storageReady = false;
 bool stateFeedback = true; // Balance with BalanceController instead of the PID
 BalanceController balance;
+bool predictive = false; // BalanceController decides the duties with the MPC instead of the LQR
+Mpc mpc;
+uint32_t slowestStep = 0; // In this run [us]
 RunLog runLog;
 float driveDistance = 0; // Driven once, 8 s after enabling [m]
 bool logging = false; // Send every IMU sample and motor duty, for replay through the EKF
@@ -349,8 +352,8 @@ void updateStateFeedback(uint32_t now, bool freshReading) {
   if (!stateFeedback || !enabled) {
     if (stateFeedback) stopMotors();
     if (running) {
-      Serial.printf("RUN travelled=%.3f m heading=%.1f deg\n", balance.travelled(),
-                    balance.heading() * RAD_TO_DEG);
+      Serial.printf("RUN travelled=%.3f m heading=%.1f deg slowest step=%u us\n", balance.travelled(),
+                    balance.heading() * RAD_TO_DEG, slowestStep);
       digitalWrite(PIN_LEDB, HIGH);
       runLog.save(balance.travelled(), balance.heading());
       digitalWrite(PIN_LEDB, LOW);
@@ -361,7 +364,9 @@ void updateStateFeedback(uint32_t now, bool freshReading) {
     return;
   }
   if (!running) {
-    balance.reset();
+    balance.reset(predictive);
+    mpc.reset();
+    slowestStep = 0;
     running = true;
     driven = false;
     startedAt = now;
@@ -374,7 +379,9 @@ void updateStateFeedback(uint32_t now, bool freshReading) {
     runLog.markDrive();
   }
   // The firmware's left motor is the right wheel seen from behind, and its forward is backward.
-  const auto duty = balance.step();
+  const uint32_t stepStart = micros();
+  const auto duty = balance.step(predictive ? &mpc : nullptr);
+  slowestStep = std::max<uint32_t>(slowestStep, micros() - stepStart);
   const int left = -static_cast<int>(std::lround(duty.right * 255));
   const int right = -static_cast<int>(std::lround(duty.left * 255));
   pitchOutput = (left + right) / 2;
@@ -382,6 +389,23 @@ void updateStateFeedback(uint32_t now, bool freshReading) {
   const auto &g = imu.rawGyro();
   const auto &a = imu.rawAccel();
   runLog.add({{g[0], g[1]}, {a[1], a[2]}, {static_cast<int16_t>(left), static_cast<int16_t>(right)}});
+}
+
+// The motors must be disabled: this only times the controller, and the next run resets it.
+void switchPredictive() {
+  predictive = !predictive;
+  balance.reset(predictive);
+  mpc.reset();
+  uint32_t total = 0, slowest = 0;
+  for (int i = 0; i < 20; ++i) {
+    const uint32_t start = micros();
+    balance.step(predictive ? &mpc : nullptr);
+    const uint32_t took = micros() - start;
+    total += took;
+    slowest = std::max(slowest, took);
+  }
+  Serial.printf("State feedback with the %s: %u us per step, slowest %u us.\n", predictive ? "MPC" : "LQR",
+                total / 20, slowest);
 }
 
 void updateMotors(uint32_t now, bool freshReading) {
@@ -516,6 +540,12 @@ void loop() {
     } else {
       stateFeedback = !stateFeedback;
       Serial.printf("Controller: %s\n", stateFeedback ? "state feedback" : "PID");
+    }
+  } else if (key == 'p' || key == 'P') {
+    if (enabled || tune.active) {
+      Serial.println("Disable the motors before changing the controller.");
+    } else {
+      switchPredictive();
     }
   } else if (key == 'g' || key == 'G') {
     driveDistance = driveDistance == 0 ? 1.0f : 0.0f;
