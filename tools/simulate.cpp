@@ -1,10 +1,11 @@
-// Balances every robot of a file with the firmware's own BalanceController.
+// Balances every robot of a file with the firmware's own controllers and estimators (balancio/plugins.h).
 //
-//   clang -O2 -Imcu/pid/include -c mcu/pid/src/mpc_model.c -o /tmp/mpc_model.o
-//   clang++ -std=c++17 -O2 -Imcu/pid/include tools/simulate.cpp /tmp/mpc_model.o -o /tmp/simulate
-//   /tmp/simulate tools/robots.txt mpc|lqr [seconds] [shove in rad/s, every 4 s]
-//   /tmp/simulate tools/robots.txt mpc|lqr square [side in m] [prefix of files for the paths]
-#include "balance.h"
+//   make simulate
+//   build/simulate tools/robots.txt all [seconds] [shove in rad/s, every 4 s]     compares the controllers
+//   build/simulate tools/robots.txt <controller>[/<estimator>] [seconds] [shove]  every robot
+//   build/simulate tools/robots.txt <controller>[/<estimator>] square [side in m] [prefix of files for the paths]
+#include <balancio/plugins.h>
+
 #include "robot.h"
 
 #include <random>
@@ -12,7 +13,15 @@
 struct Result {
   bool fell = false;
   double rock = 0, rate = 0, wander = 0; // Mean lean range over 4 s [deg], its rate [deg/s], path range [m]
+  // Of each estimator: rms error of the lean from the balance point [deg] and of the speed [m/s]
+  std::vector<std::pair<double, double>> errors;
 };
+
+bool select(balancio::Balancer &balancer, const std::string &setup) {
+  const size_t slash = setup.find('/');
+  if (slash == std::string::npos) return balancer.select(setup.c_str());
+  return balancer.select(setup.substr(0, slash).c_str(), setup.substr(slash + 1).c_str());
+}
 
 // Follows a square from 5 s on, and writes "x y heading" [m, rad] every 0.1 s.
 struct SquareResult {
@@ -25,14 +34,15 @@ struct SquareResult {
   double scale = 0;           // Real distance per estimated distance, before the correction
 };
 
-Result balance(const RobotParams &p, bool predictive, double seconds, double shove, double side = 0,
+Result balance(const RobotParams &p, const std::string &setup, double seconds, double shove, double side = 0,
                SquareResult *square = nullptr, FILE *out = nullptr) {
   constexpr double kSample = 0.01, kStep = kSample / 20;
   std::mt19937 random(1);
   std::normal_distribution<double> noise;
-  const double delay = p.delay + (predictive ? 0.004 : 0); // The MPC takes about 4 ms on the ESP32.
-  BalanceController controller;
-  Mpc mpc;
+  balancio::Plugins plugins;
+  balancio::Balancer &balancer = plugins.balancer;
+  select(balancer, setup);
+  const double delay = p.delay + balancer.rules().computeTime;
   Body body;
   body.lean = p.balanceLean + 0.05; // Starting balanced would hide the rocking.
   Gear gears[2];
@@ -44,30 +54,43 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
   std::vector<double> sent[2] = {std::vector<double>(12, 0.0), std::vector<double>(12, 0.0)};
   std::vector<double> leans, rates, path;
   Result result;
+  auto &errors = result.errors;
+  errors.resize(balancer.estimators().size());
+  auto estimates = errors;
   for (int i = 0; i < seconds / kSample; ++i) {
     const double up = std::cos(body.lean) +
                       (forwardAccel * std::sin(body.lean) - p.sensorHeight * body.rate * body.rate) / kGravity;
     const double forward = -std::sin(body.lean) +
                            (forwardAccel * std::cos(body.lean) + p.sensorHeight * rateAccel) / kGravity;
-    controller.sense(body.rate + 0.012 * noise(random), yawRate + 0.012 * noise(random),
-                     up + 0.01 * noise(random), forward + 0.01 * noise(random), false);
-    if (i == 0) controller.reset(predictive);
+    balancio::ImuSample imu;
+    imu.leanRate = body.rate + 0.012 * noise(random);
+    imu.turnRate = yawRate + 0.012 * noise(random);
+    imu.accelUp = up + 0.01 * noise(random);
+    imu.accelForward = forward + 0.01 * noise(random);
+    imu.dmpLean = body.lean; // shortcut: exact, model its overshoot in motion before trusting "dmp" here.
+    balancer.sense(imu, false);
+    if (i == 0) balancer.start();
     if (shove != 0 && i % 400 == 399) body.rate += i % 800 == 399 ? shove : -shove;
     if (square && i == 500) {
-      controller.square(side);
+      const auto &route = balancer.path();
+      balancer.path().square(side);
       double wx = 0, wy = 0, wh = 0;
-      for (double s = 0; s < controller.lap(); s += 0.002) {
+      for (double s = 0; s < route.lap(); s += 0.002) {
         wanted.push_back({wx, wy});
-        wh += 0.002 * controller.curvature(s + 0.001);
+        wh += 0.002 * route.curvature(s + 0.001);
         wx += 0.002 * std::cos(wh);
         wy += 0.002 * std::sin(wh);
       }
       x0 = px, y0 = py, heading0 = heading;
     }
-    const auto duty = controller.step(predictive ? &mpc : nullptr);
+    const auto duty = balancer.step();
     sent[0].push_back(duty.left);
     sent[1].push_back(duty.right);
     const Body before = body;
+    for (size_t e = 0; e < errors.size(); ++e) {
+      const auto &estimator = *balancer.estimators()[e];
+      estimates[e] = {estimator.state().lean * 57.3, estimator.state().speed * estimator.distanceScale()};
+    }
     push = 0.97 * push + 1e-4 * noise(random);
     for (int j = 0; j < 20; ++j) {
       const int at = std::floor(sent[0].size() - 1 + j / 20.0 - delay / kSample);
@@ -85,7 +108,7 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
     }
     forwardAccel = (body.speed - before.speed) / kSample;
     rateAccel = (body.rate - before.rate) / kSample;
-    if (!(std::fabs(body.lean) < BalanceController::kFallLean)) {
+    if (!(std::fabs(body.lean) < balancer.rules().fallTilt)) {
       result.fell = true;
       if (square) square->fell = true;
       return result;
@@ -95,15 +118,15 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
       const double ax = c * dx + s * dy, ay = c * dy - s * dx;
       double away = 1e9;
       for (const auto &w : wanted) away = std::min(away, std::hypot(ax - w.first, ay - w.second));
-      square->yaw += std::pow(controller.headingError() * 57.3, 2);
+      square->yaw += std::pow((balancer.state().heading - balancer.path().heading()) * 57.3, 2);
       square->worst = std::max(square->worst, away);
       square->mean += away;
       left = std::min(left, ax), right = std::max(right, ax), bottom = std::min(bottom, ay), top = std::max(top, ay);
       ++samples;
       driven += kSample * body.speed;
-      estimated += kSample * controller.speed();
+      estimated += kSample * balancer.state().speed;
       if (out && i % 10 == 0) std::fprintf(out, "%.4f %.4f %.4f\n", ax, ay, heading - heading0);
-      if (!controller.moving()) {
+      if (!balancer.path().moving()) {
         square->mean /= samples;
         square->yaw = std::sqrt(square->yaw / samples);
         square->finish = std::hypot(ax, ay);
@@ -114,10 +137,15 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
       }
     }
     if (i < 500) continue;
+    for (size_t e = 0; e < errors.size(); ++e) {
+      errors[e].first += std::pow(estimates[e].first - (before.lean - p.balanceLean) * 57.3, 2);
+      errors[e].second += std::pow(estimates[e].second - before.speed, 2);
+    }
     leans.push_back(body.lean);
     rates.push_back(body.rate);
     path.push_back(x);
   }
+  for (auto &e : errors) e = {std::sqrt(e.first / leans.size()), std::sqrt(e.second / leans.size())};
   const int windows = leans.size() / 400;
   for (int i = 0; i < windows; ++i) {
     const auto range = std::minmax_element(leans.begin() + i * 400, leans.begin() + (i + 1) * 400);
@@ -132,13 +160,53 @@ Result balance(const RobotParams &p, bool predictive, double seconds, double sho
   return result;
 }
 
+void summarize(const balancio::Balancer &balancer, const std::vector<RobotParams> &robots, const std::string &setup,
+               double seconds, double shove, bool each) {
+  int falls = 0;
+  Result sum;
+  sum.errors.resize(balancer.estimators().size());
+  for (const auto &robot : robots) {
+    const Result r = balance(robot, setup, seconds, shove);
+    if (r.fell) {
+      ++falls;
+      if (each) std::puts("fell");
+      continue;
+    }
+    if (each) std::printf("rocks %.2f deg at %.2f deg/s, wanders %.3f m\n", r.rock, r.rate, r.wander);
+    sum.rock += r.rock, sum.rate += r.rate, sum.wander += r.wander;
+    for (size_t e = 0; e < r.errors.size(); ++e)
+      sum.errors[e].first += r.errors[e].first, sum.errors[e].second += r.errors[e].second;
+  }
+  const int stood = robots.size() - falls;
+  std::printf("%d of %zu fell", falls, robots.size());
+  if (stood > 0) {
+    std::printf("; the others rock %.1f deg at %.0f deg/s and wander %.2f m on average", sum.rock / stood,
+                sum.rate / stood, sum.wander / stood);
+  }
+  std::puts("");
+  for (size_t e = 0; e < sum.errors.size() && stood > 0; ++e) {
+    std::printf("  %s is off by %.2f deg", balancer.estimators()[e]->name(), sum.errors[e].first / stood);
+    if (balancer.estimators()[e]->hasSpeed()) std::printf(" and %.3f m/s", sum.errors[e].second / stood);
+    std::puts("");
+  }
+}
+
 int main(int argc, char **argv) {
   const std::string kind = argc > 2 ? argv[2] : "";
-  if (kind != "mpc" && kind != "lqr") {
-    std::fprintf(stderr, "Usage: %s robots.txt mpc|lqr [seconds] [shove]\n", argv[0]);
+  balancio::Plugins plugins;
+  if (kind != "all" && !select(plugins.balancer, kind)) {
+    std::fprintf(stderr, "Usage: %s robots.txt all|<controller>[/<estimator>] [seconds] [shove]\nControllers:", argv[0]);
+    for (const auto &setup : plugins.balancer.setups()) std::fprintf(stderr, " %s", setup.controller->name());
+    std::fprintf(stderr, "\nEstimators:");
+    for (const auto *e : plugins.balancer.estimators()) std::fprintf(stderr, " %s", e->name());
+    std::fprintf(stderr, "\nAn estimator without speed only suits a controller that follows no path.\n");
     return 1;
   }
   if (argc > 3 && std::string(argv[3]) == "square") {
+    if (kind == "all" || !plugins.balancer.rules().followsPath) {
+      std::fprintf(stderr, "The square needs one controller, and one that follows a path.\n");
+      return 1;
+    }
     const double side = argc > 4 ? std::atof(argv[4]) : 0.5;
     const auto robots = loadRobots(argv[1]);
     SquareResult sum;
@@ -146,7 +214,7 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < robots.size(); ++i) {
       FILE *out = argc > 5 ? std::fopen((argv[5] + std::to_string(i) + ".txt").c_str(), "w") : nullptr;
       SquareResult r;
-      balance(robots[i], kind == "mpc", 300, 0, side, &r, out);
+      balance(robots[i], kind, 300, 0, side, &r, out);
       if (out) std::fclose(out);
       if (r.fell) {
         ++falls;
@@ -168,23 +236,12 @@ int main(int argc, char **argv) {
     return 1;
   }
   const auto robots = loadRobots(argv[1]);
-  int falls = 0;
-  Result sum;
-  for (const auto &robot : robots) {
-    const Result r = balance(robot, kind == "mpc", seconds, shove);
-    if (r.fell) {
-      ++falls;
-      std::puts("fell");
-      continue;
-    }
-    std::printf("rocks %.2f deg at %.2f deg/s, wanders %.3f m\n", r.rock, r.rate, r.wander);
-    sum.rock += r.rock, sum.rate += r.rate, sum.wander += r.wander;
+  if (kind != "all") {
+    summarize(plugins.balancer, robots, kind, seconds, shove, true);
+    return 0;
   }
-  const int stood = robots.size() - falls;
-  std::printf("%d of %zu fell", falls, robots.size());
-  if (stood > 0) {
-    std::printf("; the others rock %.1f deg at %.0f deg/s and wander %.2f m on average", sum.rock / stood,
-                sum.rate / stood, sum.wander / stood);
+  for (const auto &setup : plugins.balancer.setups()) {
+    std::printf("\n%s with %s: ", setup.controller->name(), setup.estimator->name());
+    summarize(plugins.balancer, robots, setup.controller->name(), seconds, shove, false);
   }
-  std::puts("");
 }

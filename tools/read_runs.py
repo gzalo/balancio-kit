@@ -19,7 +19,7 @@ def read(port: str, out: str) -> None:
     link.port, link.baudrate, link.timeout, link.dtr, link.rts = port, 115200, 1, False, False
     link.open()
     deadline = time.time() + 15
-    while b"Pitch estimate" not in link.readline():
+    while b"Lean:" not in link.readline():
         if time.time() > deadline:
             sys.exit("The robot sent no pitch estimate.")
     link.write(b"D")
