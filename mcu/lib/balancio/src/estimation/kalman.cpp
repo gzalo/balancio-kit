@@ -1,4 +1,4 @@
-#include <balancio/state/kalman.h>
+#include <balancio/estimation/kalman.h>
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +7,7 @@
 
 #include "../control/mpc/weights.h"
 
-namespace balancio::state {
+namespace balancio::estimation {
 
 constexpr KalmanTuning kFittedKalman = {
     0.075f,  // friction
@@ -106,4 +106,4 @@ void Kalman::runFilter(float duty) {
   state_.travelled = travelled_ * tuning_.distanceScale;
 }
 
-} // namespace balancio::state
+} // namespace balancio::estimation

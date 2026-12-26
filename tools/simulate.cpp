@@ -3,11 +3,12 @@
 //   make simulate
 //   build/simulate tools/robots.txt all [seconds] [shove in rad/s, every 4 s]     compares the controllers
 //   build/simulate tools/robots.txt <controller>[/<estimator>] [seconds] [shove]  every robot
-//   build/simulate tools/robots.txt <controller>[/<estimator>] square [side in m] [prefix of files for the paths]
+//   build/simulate tools/robots.txt <controller>[/<estimator>] square|figure8 [size in m] [prefix of files for the paths]
 #include "plugins/app_plugins.h"
 
 #include "robot.h"
 
+#include <memory>
 #include <random>
 
 struct Result {
@@ -23,19 +24,20 @@ bool select(balancio::Balancer &balancer, const std::string &setup) {
   return balancer.select(setup.substr(0, slash).c_str(), setup.substr(slash + 1).c_str());
 }
 
-// Follows a square from 5 s on, and writes "x y heading" [m, rad] every 0.1 s.
-struct SquareResult {
+// Follows a path from 5 s on, and writes "x y heading" [m, rad] every 0.1 s.
+struct PathResult {
   bool fell = false;
   double worst = 0, mean = 0; // Distance to the path [m]
   double yaw = 0;             // Rms heading error to the reference [deg]
   double width = 0;           // Of the driven path, mean of both directions [m]
+  double size = 0;            // The same, per width of the path it should follow
   double finish = 0;          // Distance from the end to the start [m]
   double heading = 0;         // At the end, from the start [deg]
   double scale = 0;           // Real distance per estimated distance, before the correction
 };
 
-Result balance(const RobotParams &p, const std::string &setup, double seconds, double shove, double side = 0,
-               SquareResult *square = nullptr, FILE *out = nullptr) {
+Result balance(const RobotParams &p, const std::string &setup, double seconds, double shove,
+               std::shared_ptr<const balancio::guidance::Path> route = nullptr, PathResult *drive = nullptr, FILE *out = nullptr) {
   constexpr double kSample = 0.01, kStep = kSample / 20;
   std::mt19937 random(1);
   std::normal_distribution<double> noise;
@@ -46,7 +48,7 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
   Body body;
   body.lean = p.balanceLean + 0.05; // Starting balanced would hide the rocking.
   Gear gears[2];
-  double px = 0, py = 0, heading = 0, x0 = 0, y0 = 0, heading0 = 0, driven = 0, estimated = 0;
+  double px = 0, py = 0, heading = 0, x0 = 0, y0 = 0, heading0 = 0, driven = 0, estimated = 0, turned = 0;
   int samples = 0;
   double left = 0, right = 0, bottom = 0, top = 0;
   std::vector<std::pair<double, double>> wanted;
@@ -71,17 +73,16 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
     balancer.sense(imu);
     if (i == 0) balancer.start();
     if (shove != 0 && i % 400 == 399) body.rate += i % 800 == 399 ? shove : -shove;
-    if (square && i == 500) {
-      const auto &route = balancer.path();
-      auto lap = balancer.path().square(side);
-      lap.drive();
+    if (route && i == 500) {
+      balancer.path().follow(route).drive();
       double wx = 0, wy = 0, wh = 0;
-      for (double s = 0; s < lap.length(); s += 0.002) {
+      for (double s = 0; s < route->length(); s += 0.002) {
         wanted.push_back({wx, wy});
-        wh += 0.002 * route.curvature(s + 0.001);
+        wh += 0.002 * route->curvature(s + 0.001);
         wx += 0.002 * std::cos(wh);
         wy += 0.002 * std::sin(wh);
       }
+      turned = std::round(wh * 57.3 / 360) * 360;
       x0 = px, y0 = py, heading0 = heading;
     }
     const auto duty = balancer.step();
@@ -111,29 +112,35 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
     rateAccel = (body.rate - before.rate) / kSample;
     if (!(std::fabs(body.lean) < balancer.traits().maxLean)) {
       result.fell = true;
-      if (square) square->fell = true;
+      if (drive) drive->fell = true;
       return result;
     }
-    if (square && i >= 500) {
+    if (route && i >= 500) {
       const double dx = px - x0, dy = py - y0, c = std::cos(heading0), s = std::sin(heading0);
       const double ax = c * dx + s * dy, ay = c * dy - s * dx;
       double away = 1e9;
       for (const auto &w : wanted) away = std::min(away, std::hypot(ax - w.first, ay - w.second));
-      square->yaw += std::pow((balancer.state().heading - balancer.path().targetHeading()) * 57.3, 2);
-      square->worst = std::max(square->worst, away);
-      square->mean += away;
+      drive->yaw += std::pow((balancer.state().heading - balancer.path().targetHeading()) * 57.3, 2);
+      drive->worst = std::max(drive->worst, away);
+      drive->mean += away;
       left = std::min(left, ax), right = std::max(right, ax), bottom = std::min(bottom, ay), top = std::max(top, ay);
       ++samples;
       driven += kSample * body.speed;
       estimated += kSample * balancer.state().speed;
       if (out && i % 10 == 0) std::fprintf(out, "%.4f %.4f %.4f\n", ax, ay, heading - heading0);
       if (!balancer.path().isMoving()) {
-        square->mean /= samples;
-        square->yaw = std::sqrt(square->yaw / samples);
-        square->finish = std::hypot(ax, ay);
-        square->width = (right - left + top - bottom) / 2;
-        square->heading = (heading - heading0) * 57.3 - 360;
-        square->scale = driven / estimated;
+        drive->mean /= samples;
+        drive->yaw = std::sqrt(drive->yaw / samples);
+        drive->finish = std::hypot(ax, ay);
+        drive->width = (right - left + top - bottom) / 2;
+        double wx0 = 0, wx1 = 0, wy0 = 0, wy1 = 0;
+        for (const auto &w : wanted) {
+          wx0 = std::min(wx0, w.first), wx1 = std::max(wx1, w.first);
+          wy0 = std::min(wy0, w.second), wy1 = std::max(wy1, w.second);
+        }
+        drive->size = drive->width / ((wx1 - wx0 + wy1 - wy0) / 2);
+        drive->heading = (heading - heading0) * 57.3 - turned;
+        drive->scale = driven / estimated;
         return result;
       }
     }
@@ -203,32 +210,38 @@ int main(int argc, char **argv) {
     std::fprintf(stderr, "\nAn estimator without speed only suits a controller that follows no path.\n");
     return 1;
   }
-  if (argc > 3 && std::string(argv[3]) == "square") {
+  const std::string shape = argc > 3 ? argv[3] : "";
+  if (shape == "square" || shape == "figure8") {
     if (kind == "all" || !plugins.balancer.traits().followsPath) {
-      std::fprintf(stderr, "The square needs one controller, and one that follows a path.\n");
+      std::fprintf(stderr, "A path needs one controller, and one that can follow it.\n");
       return 1;
     }
-    const double side = argc > 4 ? std::atof(argv[4]) : 0.5;
+    std::shared_ptr<const balancio::guidance::Path> route;
+    if (shape == "square") {
+      route = std::make_shared<balancio::guidance::Square>(argc > 4 ? std::atof(argv[4]) : 0.5);
+    } else {
+      route = std::make_shared<balancio::guidance::Figure8>(argc > 4 ? std::atof(argv[4]) : 1.0);
+    }
     const auto robots = loadRobots(argv[1]);
-    SquareResult sum;
+    PathResult sum;
     int falls = 0;
     for (size_t i = 0; i < robots.size(); ++i) {
       FILE *out = argc > 5 ? std::fopen((argv[5] + std::to_string(i) + ".txt").c_str(), "w") : nullptr;
-      SquareResult r;
-      balance(robots[i], kind, 300, 0, side, &r, out);
+      PathResult r;
+      balance(robots[i], kind, 300, 0, route, &r, out);
       if (out) std::fclose(out);
       if (r.fell) {
         ++falls;
         std::puts("fell");
         continue;
       }
-      std::printf("off the square by %.3f m, at worst %.3f, and by %.1f deg; ends %.3f m and %.1f deg from the start; scale %.2f\n",
+      std::printf("off the path by %.3f m, at worst %.3f, and by %.1f deg; ends %.3f m and %.1f deg from the start; scale %.2f\n",
                   r.mean, r.worst, r.yaw, r.finish, r.heading, r.scale);
-      sum.width += r.width, sum.mean += r.mean, sum.worst += r.worst, sum.yaw += r.yaw, sum.finish += r.finish, sum.scale += r.scale;
+      sum.width += r.width, sum.size += r.size, sum.mean += r.mean, sum.worst += r.worst, sum.yaw += r.yaw, sum.finish += r.finish, sum.scale += r.scale;
     }
     const double n = std::max<double>(robots.size() - falls, 1);
-    std::printf("%d of %zu fell; on average %.3f m wide, off by %.3f m, at worst %.3f, and by %.1f deg, ends %.3f m away, scale %.2f\n", falls,
-                robots.size(), sum.width / n, sum.mean / n, sum.worst / n, sum.yaw / n, sum.finish / n, sum.scale / n);
+    std::printf("%d of %zu fell; on average %.3f m wide (%.0f %% of the path), off by %.3f m, at worst %.3f, and by %.1f deg, ends %.3f m away, scale %.2f\n", falls,
+                robots.size(), sum.width / n, 100 * sum.size / n, sum.mean / n, sum.worst / n, sum.yaw / n, sum.finish / n, sum.scale / n);
     return 0;
   }
   const double seconds = argc > 3 ? std::atof(argv[3]) : 25, shove = argc > 4 ? std::atof(argv[4]) : 0;

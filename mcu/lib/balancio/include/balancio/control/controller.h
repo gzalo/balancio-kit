@@ -1,6 +1,6 @@
 #pragma once
 
-#include <balancio/path_tracker.h>
+#include <balancio/guidance/tracker.h>
 #include <balancio/types.h>
 
 namespace balancio::control {
@@ -9,7 +9,7 @@ namespace balancio::control {
 struct Traits {
   float maxStartLean = 0.20f;    ///< It can't start leaning more than this from vertical [rad]
   float maxLean = 0.60f;         ///< Beyond this the robot has fallen, and the motors stop [rad]
-  bool followsPath = true;       ///< It keeps to the PathTracker. If not, someone drives it by hand.
+  bool followsPath = true;       ///< It keeps to the guidance::Tracker. If not, someone drives it by hand.
   bool resumesAfterFall = false; ///< It goes on once someone lifts the robot up, without a press of the button
   double computeTime = 0;        ///< Of step() on the ESP32. The simulator adds this delay [s]
 };
@@ -35,7 +35,7 @@ public:
   /// @param state    From the estimator, at this sample
   /// @param path     Where the robot should be. Only for controllers with Traits::followsPath.
   /// @param history  The commands sent before this one
-  virtual MotorCommand step(const RobotState &state, const PathTracker &path, const CommandHistory &history) = 0;
+  virtual MotorCommand step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &history) = 0;
 
 private:
   const char *name_;

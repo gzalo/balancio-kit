@@ -1,9 +1,9 @@
 #pragma once
 
-#include <balancio/state/estimator.h>
-#include <balancio/state/kalman_gains.h>
+#include <balancio/estimation/estimator.h>
+#include <balancio/estimation/kalman_gains.h>
 
-namespace balancio::state {
+namespace balancio::estimation {
 
 struct KalmanTuning {
   float friction;           ///< Of the gears, as duty
@@ -52,4 +52,4 @@ private:
   float travelled_ = 0;       // In the filter's scale [m]
 };
 
-} // namespace balancio::state
+} // namespace balancio::estimation

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <balancio/control/controller.h>
-#include <balancio/state/estimator.h>
-#include <balancio/path_tracker.h>
+#include <balancio/estimation/estimator.h>
+#include <balancio/guidance/tracker.h>
 
 #include <vector>
 
@@ -37,7 +37,7 @@ public:
   /// A controller, and the estimator it works best with.
   struct Setup {
     control::Controller *controller;
-    state::Estimator *estimator;
+    estimation::Estimator *estimator;
   };
 
   /// @name Adding. The library's own controllers and estimators use this too, see plugins.h.
@@ -47,12 +47,12 @@ public:
   /// default, and there must be one before anything else is called. Both must outlive the balancer.
   /// @return false, and nothing changes, if another one has the same name, or if the controller follows a path
   ///         but the estimator doesn't estimate the speed
-  bool add(control::Controller &controller, state::Estimator &estimator);
+  bool add(control::Controller &controller, estimation::Estimator &estimator);
 
   /// Makes an estimator available that isn't the best one for any controller, to compare it or to use it with
   /// use(). It must outlive the balancer.
   /// @return false, and nothing changes, if a different one has the same name
-  bool add(state::Estimator &estimator);
+  bool add(estimation::Estimator &estimator);
   /// @}
 
   /// @name Choosing. Not during a run.
@@ -65,16 +65,16 @@ public:
   /// Chooses a controller with another estimator, one of estimators().
   /// @return false, and nothing changes, if the controller follows a path but the estimator doesn't estimate
   ///         the speed
-  bool use(control::Controller &controller, state::Estimator &estimator);
+  bool use(control::Controller &controller, estimation::Estimator &estimator);
 
   /// The same by name, for names that a user types. In code, prefer use(): it can't be misspelled.
   /// @return false, and nothing changes, also if a name is unknown
   bool select(const char *controller, const char *estimator = nullptr);
 
   const std::vector<Setup> &setups() const { return setups_; }
-  const std::vector<state::Estimator *> &estimators() const { return estimators_; }
+  const std::vector<estimation::Estimator *> &estimators() const { return estimators_; }
   control::Controller &controller() const { return *active_.controller; } ///< The chosen one
-  state::Estimator &estimator() const { return *active_.estimator; }      ///< The chosen one
+  estimation::Estimator &estimator() const { return *active_.estimator; }      ///< The chosen one
   const control::Traits &traits() const { return active_.controller->traits(); }
   /// @}
 
@@ -104,14 +104,14 @@ public:
   MotorCommand step();
 
   const RobotState &state() const { return active_.estimator->state(); } ///< From the chosen estimator
-  PathTracker &path() { return path_; }                                  ///< To tell the robot where to go
+  guidance::Tracker &path() { return path_; }                                  ///< To tell the robot where to go
   /// @}
 
 private:
   std::vector<Setup> setups_;
-  std::vector<state::Estimator *> estimators_;
+  std::vector<estimation::Estimator *> estimators_;
   Setup active_{nullptr, nullptr};
-  PathTracker path_;
+  guidance::Tracker path_;
   CommandHistory history_{};
   bool running_ = false;
 };

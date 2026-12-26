@@ -4,8 +4,8 @@
 #include <balancio/control/lqr.h>
 #include <balancio/control/mpc/mpc.h>
 #include <balancio/control/pid.h>
-#include <balancio/state/dmp.h>
-#include <balancio/state/kalman.h>
+#include <balancio/estimation/dmp.h>
+#include <balancio/estimation/kalman.h>
 
 namespace balancio {
 
@@ -17,9 +17,9 @@ struct Plugins {
   control::Mpc mpc;
   control::Pid pid;
 
-  state::Kalman kalmanFitted{"kalman-fitted", state::kFittedKalman};
-  state::Kalman kalmanModel{"kalman-model", state::kModelKalman};
-  state::Dmp dmp;
+  estimation::Kalman kalmanFitted{"kalman-fitted", estimation::kFittedKalman};
+  estimation::Kalman kalmanModel{"kalman-model", estimation::kModelKalman};
+  estimation::Dmp dmp;
 
   Balancer balancer;
 

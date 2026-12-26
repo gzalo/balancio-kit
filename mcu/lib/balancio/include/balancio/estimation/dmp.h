@@ -1,9 +1,9 @@
 #pragma once
 
-#include <balancio/state/estimator.h>
+#include <balancio/estimation/estimator.h>
 #include <balancio/robot_model.h>
 
-namespace balancio::state {
+namespace balancio::estimation {
 
 /// Passes on the lean computed inside the MPU6050. It doesn't know the speed, or that the robot may not
 /// balance at vertical, so it only suits the PID.
@@ -21,4 +21,4 @@ public:
   bool estimatesSpeed() const override { return false; }
 };
 
-} // namespace balancio::state
+} // namespace balancio::estimation

@@ -16,7 +16,7 @@ public:
   Mpc();
 
   void start() override;
-  MotorCommand step(const RobotState &state, const PathTracker &path, const CommandHistory &history) override;
+  MotorCommand step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &history) override;
 
 private:
   MpcSolver solver_;

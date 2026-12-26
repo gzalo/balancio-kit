@@ -55,10 +55,14 @@ void Console::handle(char key) {
     return;
   }
   if (key == 'G') {
-    const auto route = runner_.nextRoute();
-    Serial.printf("After enabling: %s\n", route == Runner::Route::kStand  ? "stand"
-                                         : route == Runner::Route::kLine ? "drive 1 m"
-                                                                         : "drive a 0.5 m square");
+    const char *name = "stand";
+    switch (runner_.nextRoute()) {
+      case Runner::Route::kStand: break;
+      case Runner::Route::kLine: name = "drive 1 m"; break;
+      case Runner::Route::kSquare: name = "drive a 0.5 m square"; break;
+      case Runner::Route::kFigure8: name = "drive a 1 m figure 8"; break;
+    }
+    Serial.printf("After enabling: %s\n", name);
     return;
   }
   if (!std::isgraph(static_cast<unsigned char>(key))) {

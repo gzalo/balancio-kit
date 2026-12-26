@@ -3,18 +3,20 @@
 Balances a two-wheeled robot. It turns IMU samples into motor commands and has no hardware code, so the same library runs on the ESP32 and in the simulator.
 
 ```
-ImuSample ──> Estimator ──RobotState──> Controller ──> MotorCommand
-                  ^                         ^               |
-                  |                    PathTracker          |
-                  └────────── CommandHistory ───────────────┘
+                              guidance: where it should be
+                                          │
+                                          v
+ImuSample ──> estimation: where it is ──> control: what to do ──> MotorCommand
+                  ^                       ^                            │
+                  └───────────────────────┴────── CommandHistory ──────┘
 ```
 
 | Part | What it does |
 |---|---|
 | [`Balancer`](include/balancio/balancer.h) | Runs one controller with one estimator. Start here. |
-| [`state::Estimator`](include/balancio/state/estimator.h) | Works out lean, speed and heading. `kalman-fitted`, `kalman-model` and `dmp`. |
+| [`estimation::Estimator`](include/balancio/estimation/estimator.h) | Works out lean, speed and heading. `kalman-fitted`, `kalman-model` and `dmp`. |
 | [`control::Controller`](include/balancio/control/controller.h) | Decides what the motors do. `lqr`, `mpc` and `pid`. |
-| [`PathTracker`](include/balancio/path_tracker.h) | Where the robot should be, and how far off it is. |
+| [`guidance::Tracker`](include/balancio/guidance/tracker.h) | Where the robot should be, and how far off it is. It follows a [`guidance::Path`](include/balancio/guidance/path.h): a line, a square, a figure 8 or your own. |
 | [`Plugins`](include/balancio/plugins.h) | The controllers and estimators that come with the library, added to a balancer. |
 | [`types.h`](include/balancio/types.h) | What they exchange, with units and signs. |
 
@@ -42,6 +44,8 @@ balancer.stop();
 
 // To go somewhere:
 balancer.path().straight(1.0f).drive();     // [m]
+balancer.path().square(0.5f).drive();
+balancer.path().figure8(1.0f).drive();
 ```
 
 ## Add a controller
@@ -55,7 +59,7 @@ balancer.path().straight(1.0f).drive();     // [m]
 
      void start() override {}
 
-     balancio::MotorCommand step(const balancio::RobotState &state, const balancio::PathTracker &,
+     balancio::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
                                  const balancio::CommandHistory &) override {
        const float duty = 3.0f * state.leanFromBalance + 0.1f * state.leanRate;
        return {duty, duty};
@@ -79,4 +83,24 @@ It then has a number in the robot's serial menu. Pass `control::Traits` to the c
 
 ## Add an estimator
 
-Derive from `state::Estimator`, fill in `state_` in `update()` and `start()`, and add it with `balancer.add(myEstimator)`, or together with a controller. The simulator shows how far off each one is. `E` over serial switches to it.
+Derive from `estimation::Estimator`, fill in `state_` in `update()` and `start()`, and add it with `balancer.add(myEstimator)`, or together with a controller. The simulator shows how far off each one is. `E` over serial switches to it.
+
+## Add a path
+
+Derive from `guidance::Path` and say how long it is and how much it bends to the left at each point:
+
+```cpp
+class Circle : public balancio::guidance::Path {
+public:
+  explicit Circle(float radius) : radius_(radius) {}
+  float length() const override { return 6.2832f * radius_; }
+  float curvature(float) const override { return 1 / radius_; }
+
+private:
+  float radius_;
+};
+
+balancer.path().follow(Circle(0.3f)).drive();
+```
+
+There is nothing to register. For a sharp bend, let the curvature grow over a few centimeters, as `guidance::Square` does.

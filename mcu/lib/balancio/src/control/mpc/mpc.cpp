@@ -34,7 +34,7 @@ void Mpc::start() {
   middleOfStage_ = ditherUp_ = false;
 }
 
-MotorCommand Mpc::step(const RobotState &state, const PathTracker &path, const CommandHistory &history) {
+MotorCommand Mpc::step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &history) {
   using Solver = MpcSolver;
 
   // The motors will react to this command kMotorDelaySamples from now. Plan from the state at that time,
@@ -46,7 +46,7 @@ MotorCommand Mpc::step(const RobotState &state, const PathTracker &path, const C
   x[Solver::kSpeed] = state.speed;
   x[Solver::kLeanRate] = state.leanRate;
   x[Solver::kTurnRate] = state.turnRate;
-  PathTracker::Lookahead target = path.lookAhead();
+  guidance::Tracker::Lookahead target = path.lookAhead();
   for (int i = kMotorDelaySamples - 1; i >= 0; --i) {
     const float lost = gearFriction(kFriction, x[Solver::kSpeed], x[Solver::kLeanRate]);
     const float duties[Solver::NU] = {history[i].left - lost, history[i].right - lost};

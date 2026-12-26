@@ -28,7 +28,7 @@ float addFriction(float duty) { return limit(duty + kFriction * std::tanh(duty /
 
 void Lqr::start() { std::fill(pastDuties_, pastDuties_ + 3, 0.0f); }
 
-MotorCommand Lqr::step(const RobotState &state, const PathTracker &path, const CommandHistory &) {
+MotorCommand Lqr::step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &) {
   // What it takes to keep the target's speed. The feedback adds to it.
   const float cruise = path.targetSpeed() * kDutyPerSpeed + kFriction * std::tanh(path.targetSpeed() / 0.03f);
   const float duty = limit(cruise - (kPositionGain * path.positionError() + kLeanGain * state.leanFromBalance +

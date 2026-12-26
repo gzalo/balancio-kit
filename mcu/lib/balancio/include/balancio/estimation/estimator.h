@@ -2,7 +2,7 @@
 
 #include <balancio/types.h>
 
-namespace balancio::state {
+namespace balancio::estimation {
 
 /// Works out the robot's state from the IMU samples and the commands sent to the motors.
 ///
@@ -45,4 +45,4 @@ private:
   const char *name_;
 };
 
-} // namespace balancio::state
+} // namespace balancio::estimation

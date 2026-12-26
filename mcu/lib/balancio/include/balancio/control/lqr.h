@@ -15,7 +15,7 @@ public:
   Lqr() : Controller("lqr") {}
 
   void start() override;
-  MotorCommand step(const RobotState &state, const PathTracker &path, const CommandHistory &history) override;
+  MotorCommand step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &history) override;
 
 private:
   float pastDuties_[3]{}; // Newest first, before turning and friction are added

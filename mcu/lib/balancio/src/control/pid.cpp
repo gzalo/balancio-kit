@@ -33,7 +33,7 @@ void Pid::start() {
   integral_ = 0;
 }
 
-MotorCommand Pid::step(const RobotState &state, const PathTracker &, const CommandHistory &) {
+MotorCommand Pid::step(const RobotState &state, const guidance::Tracker &, const CommandHistory &) {
   const float lean = state.leanFromBalance;
   const float leanChange = hasLastLean_ ? lean - lastLean_ : 0;
   lastLean_ = lean;

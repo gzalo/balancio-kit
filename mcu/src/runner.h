@@ -17,7 +17,7 @@
 class Runner {
 public:
   /// What the robot does 8 s after it starts, if its controller follows a path.
-  enum class Route { kStand, kLine, kSquare };
+  enum class Route { kStand, kLine, kSquare, kFigure8 };
 
   /// @param demo  The controller that a hold of the button starts
   Runner(Board &board, balancio::Balancer &balancer, balancio::control::Controller &demo)
@@ -48,7 +48,7 @@ public:
 
   /// Chooses a controller and estimator, like Balancer::use(), and prints how long a step takes.
   /// @return false, and nothing changes, if the motors are enabled or the choice isn't possible
-  bool use(balancio::control::Controller &controller, balancio::state::Estimator &estimator);
+  bool use(balancio::control::Controller &controller, balancio::estimation::Estimator &estimator);
 
   /// Changes the route of the next runs to the next one of the list.
   Route nextRoute();

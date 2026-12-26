@@ -30,7 +30,7 @@ public:
   Pid();
 
   void start() override;
-  MotorCommand step(const RobotState &state, const PathTracker &path, const CommandHistory &history) override;
+  MotorCommand step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &history) override;
 
 private:
   bool hasLastLean_ = false;

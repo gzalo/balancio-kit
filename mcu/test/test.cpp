@@ -101,7 +101,7 @@ void testSelect() {
   Rig r;
   r.wait(100);
   balancio::Balancer &balancer = r.plugins.balancer;
-  const auto using_ = [&](balancio::control::Controller &c, balancio::state::Estimator &e) {
+  const auto using_ = [&](balancio::control::Controller &c, balancio::estimation::Estimator &e) {
     return &balancer.controller() == &c && &balancer.estimator() == &e;
   };
   assert(balancer.use(r.plugins.mpc) && using_(r.plugins.mpc, r.plugins.kalmanModel));
@@ -135,24 +135,63 @@ void testSigns() {
   assert(duty.left == -0.2f && duty.right == 0.2f);
 }
 
-void testRoute() {
-  balancio::PathTracker path;
-  path.reset(1);
-  auto route = path.square(0.5f);
-  assert(!path.isMoving()); // Not before drive()
-  route.drive();
-  float turned = 0;
-  for (float s = 0; s < route.length(); s += 0.001f) turned += 0.001f * path.curvature(s);
-  assert(std::fabs(turned - 2 * 3.1416f) < 0.02f);
-
-  path.straight(-0.2f).drive(); // Replaces the square, corners included
-  assert(path.curvature(0.2f) == 0);
+float driveToEnd(balancio::guidance::Tracker &tracker) {
   float distance = 0;
-  while (path.isMoving()) {
-    path.update({});
-    distance += path.targetSpeed() * balancio::kSamplePeriod;
+  while (tracker.isMoving()) {
+    tracker.update({});
+    distance += tracker.targetSpeed() * balancio::kSamplePeriod;
   }
-  assert(std::fabs(distance + 0.2f) < 0.005f);
+  return distance;
+}
+
+float headingAtEnd(const balancio::guidance::Path &path) {
+  float heading = 0;
+  for (float s = 0; s < path.length(); s += 0.001f) heading += 0.001f * path.curvature(s);
+  return heading;
+}
+
+// The example of mcu/lib/balancio/README.md
+class Circle : public balancio::guidance::Path {
+public:
+  explicit Circle(float radius) : radius_(radius) {}
+  float length() const override { return 6.2832f * radius_; }
+  float curvature(float) const override { return 1 / radius_; }
+
+private:
+  float radius_;
+};
+
+void testGuidance() {
+  using namespace balancio::guidance;
+  assert(std::fabs(headingAtEnd(Square(0.5f)) - 6.2832f) < 0.02f);
+  assert(std::fabs(headingAtEnd(Square(0.1f)) - 6.2832f) < 0.02f); // Too small: the smallest one
+
+  const Figure8 eight(1);
+  float heading = 0, x = 0, y = 0, farthest = 0;
+  for (float s = 0; s < eight.length(); s += 0.001f) {
+    heading += 0.001f * eight.curvature(s);
+    x += 0.001f * std::cos(heading), y += 0.001f * std::sin(heading);
+    farthest = std::max(farthest, std::hypot(x, y));
+  }
+  assert(std::fabs(heading) < 0.01f && std::hypot(x, y) < 0.01f); // It closes
+  assert(std::fabs(farthest - 0.5f) < 0.01f);                     // Each loop is half of it
+  assert(eight.curvature(0.1f) > 0 && eight.curvature(eight.length() - 0.1f) < 0); // Left first
+
+  Tracker tracker;
+  tracker.reset(1);
+  auto route = tracker.square(0.5f);
+  assert(!tracker.isMoving()); // Not before drive()
+  route.drive();
+  assert(tracker.isMoving());
+  tracker.straight(-0.2f).drive(); // Replaces the square
+  assert(std::fabs(driveToEnd(tracker) + 0.2f) < 0.005f);
+
+  tracker.reset(0.5f); // The estimator sees twice the real distance
+  tracker.follow(Circle(0.3f)).drive();
+  auto ahead = tracker.lookAhead();
+  for (int i = 0; i < 500; ++i) ahead.advance();
+  assert(std::fabs(ahead.turnRate - 0.5f * ahead.speed / 0.3f) < 0.001f);
+  assert(std::fabs(driveToEnd(tracker) - 2 * 6.2832f * 0.3f) < 0.01f);
 }
 
 // The example of mcu/lib/balancio/README.md
@@ -162,7 +201,7 @@ public:
 
   void start() override {}
 
-  balancio::MotorCommand step(const balancio::RobotState &state, const balancio::PathTracker &,
+  balancio::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
                               const balancio::CommandHistory &) override {
     const float duty = 3.0f * state.leanFromBalance + 0.1f * state.leanRate;
     return {duty, duty};
@@ -186,7 +225,7 @@ void testOwnController() {
   assert(command.left > 0.1f && command.left == command.right);
 
   LeanController sameName;
-  balancio::state::Dmp sameEstimatorName;
+  balancio::estimation::Dmp sameEstimatorName;
   balancio::Balancer empty;
   assert(!balancer.add(sameName, plugins.kalmanFitted) && !balancer.add(sameEstimatorName));
   assert(!empty.add(plugins.lqr, plugins.dmp) && empty.setups().empty() && empty.estimators().empty()); // No speed
@@ -199,6 +238,6 @@ int main() {
   testSelect();
   testSigns();
   testOwnController();
-  testRoute();
+  testGuidance();
   std::puts("All passed.");
 }

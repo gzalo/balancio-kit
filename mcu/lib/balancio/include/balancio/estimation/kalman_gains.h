@@ -1,6 +1,6 @@
 #pragma once
 
-namespace balancio::state {
+namespace balancio::estimation {
 
 /// The numbers of a Kalman filter of lean, speed and lean rate, in that order.
 struct KalmanGains {
@@ -9,4 +9,4 @@ struct KalmanGains {
   float correction[3][2]; ///< How much to trust the measured lean and lean rate over that prediction
 };
 
-} // namespace balancio::state
+} // namespace balancio::estimation

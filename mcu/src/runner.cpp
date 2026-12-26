@@ -6,7 +6,7 @@
 namespace {
 constexpr uint32_t kImuTimeoutMs = 100;
 constexpr uint32_t kRouteAfterMs = 8000;
-constexpr float kLineLength = 1.0f, kSquareSide = 0.5f; // [m]
+constexpr float kLineLength = 1.0f, kSquareSide = 0.5f, kFigure8Size = 1.0f; // [m]
 } // namespace
 
 void Runner::read(uint32_t now) {
@@ -104,10 +104,11 @@ void Runner::startRoute() {
     return;
   }
   Serial.printf("DRIVE from travelled=%.3f\n", balancer_.state().travelled);
-  if (route_ == Route::kSquare) {
-    balancer_.path().square(kSquareSide).drive();
-  } else {
-    balancer_.path().straight(kLineLength).drive();
+  switch (route_) {
+    case Route::kStand: break;
+    case Route::kLine: balancer_.path().straight(kLineLength).drive(); break;
+    case Route::kSquare: balancer_.path().square(kSquareSide).drive(); break;
+    case Route::kFigure8: balancer_.path().figure8(kFigure8Size).drive(); break;
   }
   board_.runLog.markDrive();
 }
@@ -137,7 +138,7 @@ void Runner::disable() {
   stop();
 }
 
-bool Runner::use(balancio::control::Controller &controller, balancio::state::Estimator &estimator) {
+bool Runner::use(balancio::control::Controller &controller, balancio::estimation::Estimator &estimator) {
   if (enabled_ || !balancer_.use(controller, estimator)) {
     return false;
   }
@@ -161,7 +162,12 @@ bool Runner::use(balancio::control::Controller &controller, balancio::state::Est
 
 Runner::Route Runner::nextRoute() {
   chosenByHold_ = false;
-  route_ = route_ == Route::kStand ? Route::kLine : route_ == Route::kLine ? Route::kSquare : Route::kStand;
+  switch (route_) {
+    case Route::kStand: route_ = Route::kLine; break;
+    case Route::kLine: route_ = Route::kSquare; break;
+    case Route::kSquare: route_ = Route::kFigure8; break;
+    case Route::kFigure8: route_ = Route::kStand; break;
+  }
   return route_;
 }
 
