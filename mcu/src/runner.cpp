@@ -124,7 +124,7 @@ void Runner::stop() {
   if (balancer_.traits().resumesAfterFall) {
     return;
   }
-  const auto &state = balancer_.state();
+  const auto state = balancer_.state();
   Serial.printf("RUN %s with %s: travelled=%.3f m heading=%.1f deg slowest step=%u us\n", balancer_.controller().name(),
                 balancer_.estimator().name(), state.travelled, state.heading * RAD_TO_DEG, slowestStep_);
   board_.leds.blue.on();

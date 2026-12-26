@@ -11,7 +11,7 @@ struct KalmanTuning {
   float maxBalanceLean;     ///< Limit of what it learns about that, each way [rad]
   float balanceAdaptation;  ///< How fast it learns it from the position error [rad/s per m]
   bool modelIsRelative;     ///< The gains take the lean from the balance point instead of from vertical
-  float distanceScale;      ///< See Estimator::distanceScale()
+  float distanceScale;      ///< See Traits::distanceScale
   KalmanGains gains;
 };
 
@@ -27,25 +27,31 @@ extern const KalmanTuning kModelKalman;  ///< From the MPC's model of the robot
 /// It doesn't use the DMP's lean, which overshoots by about 17 % in motion.
 class Kalman : public Estimator {
 public:
-  Kalman(const char *name, const KalmanTuning &tuning) : Estimator(name), tuning_(tuning) {}
+  Kalman(const char *name, const KalmanTuning &tuning)
+      : Estimator(name, {true, tuning.distanceScale}), tuning_(tuning) {}
 
-  void update(const ImuSample &sample, const CommandHistory &history, bool motorsOff) override;
   void start() override;
-  void adaptBalancePoint(float positionError) override;
-  float distanceScale() const override { return tuning_.distanceScale; }
+  void update(const ImuSample &sample, const MotorCommand &acting) override;
+  RobotState state() const override;
+  void learnAtRest(const ImuSample &sample) override;
+  void learnFromPath(float positionError) override;
 
 private:
   enum { kLean, kSpeed, kLeanRate, kStates };
 
-  void learnGyroBias(const ImuSample &sample);
   void measureLean(const ImuSample &sample);
   void runFilter(float duty);
 
   const KalmanTuning tuning_;
 
   float leanRateBias_ = 0, turnRateBias_ = 0; // Of the gyro [rad/s]
+
+  // Measured, without the bias
   bool hasMeasuredLean_ = false;
-  float measuredLeanRate_ = 0; // Without the bias [rad/s]. The measured lean is state_.leanFromVertical.
+  float measuredLean_ = 0;     // From vertical [rad]
+  float measuredLeanRate_ = 0; // [rad/s]
+  float turnRate_ = 0;         // [rad/s]
+  float heading_ = 0;          // [rad]
 
   float filtered_[kStates]{}; // Lean from vertical, speed, lean rate
   float balanceLean_ = 0;     // Lean from vertical at which the robot balances, learned [rad]

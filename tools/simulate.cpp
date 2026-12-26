@@ -91,7 +91,8 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
     const Body before = body;
     for (size_t e = 0; e < errors.size(); ++e) {
       const auto &estimator = *balancer.estimators()[e];
-      estimates[e] = {estimator.state().leanFromBalance * 57.3, estimator.state().speed * estimator.distanceScale()};
+      const auto state = estimator.state();
+      estimates[e] = {state.leanFromBalance * 57.3, state.speed * estimator.traits().distanceScale};
     }
     push = 0.97 * push + 1e-4 * noise(random);
     for (int j = 0; j < 20; ++j) {
@@ -194,7 +195,7 @@ void summarize(const balancio::Balancer &balancer, const std::vector<RobotParams
   std::puts("");
   for (size_t e = 0; e < sum.errors.size() && stood > 0; ++e) {
     std::printf("  %s is off by %.2f deg", balancer.estimators()[e]->name(), sum.errors[e].first / stood);
-    if (balancer.estimators()[e]->estimatesSpeed()) std::printf(" and %.3f m/s", sum.errors[e].second / stood);
+    if (balancer.estimators()[e]->traits().estimatesSpeed) std::printf(" and %.3f m/s", sum.errors[e].second / stood);
     std::puts("");
   }
 }

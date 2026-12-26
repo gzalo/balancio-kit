@@ -231,6 +231,72 @@ void testOwnController() {
   assert(!empty.add(plugins.lqr, plugins.dmp) && empty.setups().empty() && empty.estimators().empty()); // No speed
 }
 
+// The example of mcu/lib/balancio/README.md
+class GyroEstimator : public balancio::estimation::Estimator {
+public:
+  GyroEstimator() : Estimator("gyro", {false}) {} // Traits: it doesn't estimate the speed
+
+  void start() override { state_.heading = 0; }
+
+  void update(const balancio::ImuSample &sample, const balancio::MotorCommand &) override {
+    const float lean = state_.leanFromVertical + sample.leanRate * balancio::kSamplePeriod;
+    state_.leanFromVertical = state_.leanFromBalance = lean + 0.01f * (-sample.accelForward - lean);
+    state_.leanRate = sample.leanRate;
+    state_.turnRate = sample.turnRate;
+    state_.heading += sample.turnRate * balancio::kSamplePeriod;
+  }
+
+  balancio::RobotState state() const override { return state_; }
+
+private:
+  balancio::RobotState state_;
+};
+
+// Writes down how the balancer calls it.
+class Recorder : public GyroEstimator {
+public:
+  std::string calls;
+  float acting = 0;
+
+  void start() override { calls += 's'; }
+  void update(const balancio::ImuSample &sample, const balancio::MotorCommand &command) override {
+    GyroEstimator::update(sample, command);
+    calls += 'u', acting = command.left;
+  }
+  void learnAtRest(const balancio::ImuSample &) override { calls += 'r'; }
+  void learnFromPath(float) override { calls += 'p'; }
+};
+
+void testOwnEstimator() {
+  balancio::Plugins plugins;
+  balancio::Balancer &balancer = plugins.balancer;
+  GyroEstimator gyro;
+  assert(balancer.add(gyro) && balancer.use(plugins.pid, gyro) && !balancer.use(plugins.lqr, gyro)); // No speed
+  for (int i = 0; i < 1000; ++i) balancer.sense({0, 0, std::cos(0.1f), -std::sin(0.1f), 0});
+  assert(std::fabs(balancer.state().leanFromVertical - 0.1f) < 0.001f);
+
+  balancio::Plugins others;
+  Recorder recorder;
+  assert(others.balancer.add(recorder));
+  const balancio::ImuSample sample{0, 0, std::cos(0.1f), -std::sin(0.1f), 0.1f};
+  others.balancer.sense(sample);
+  others.balancer.start();
+  const float first = others.balancer.step().left;
+  assert(recorder.calls == "rusp" && first != 0); // The LQR follows a path
+  for (int i = 1; i <= balancio::kMotorDelaySamples + 1; ++i) {
+    others.balancer.sense(sample);
+    assert(recorder.acting == (i > balancio::kMotorDelaySamples ? first : 0)); // Only once it reaches the wheels
+    others.balancer.step();
+  }
+  others.balancer.stop();
+  recorder.calls.clear();
+  assert(others.balancer.use(others.pid));
+  others.balancer.sense(sample);
+  others.balancer.start();
+  others.balancer.step();
+  assert(recorder.calls == "rus"); // The PID doesn't
+}
+
 int main() {
   testButton();
   testFall();
@@ -238,6 +304,7 @@ int main() {
   testSelect();
   testSigns();
   testOwnController();
+  testOwnEstimator();
   testGuidance();
   std::puts("All passed.");
 }

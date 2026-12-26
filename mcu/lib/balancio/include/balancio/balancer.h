@@ -103,7 +103,7 @@ public:
   /// Call it once on every sample of a run, including the first, and send the result to the motors.
   MotorCommand step();
 
-  const RobotState &state() const { return active_.estimator->state(); } ///< From the chosen estimator
+  RobotState state() const { return active_.estimator->state(); } ///< From the chosen estimator
   guidance::Tracker &path() { return path_; }                                  ///< To tell the robot where to go
   /// @}
 

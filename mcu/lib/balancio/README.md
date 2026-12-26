@@ -83,7 +83,34 @@ It then has a number in the robot's serial menu. Pass `control::Traits` to the c
 
 ## Add an estimator
 
-Derive from `estimation::Estimator`, fill in `state_` in `update()` and `start()`, and add it with `balancer.add(myEstimator)`, or together with a controller. The simulator shows how far off each one is. `E` over serial switches to it.
+1. Derive from `estimation::Estimator`. This one follows the gyro, and lets the accelerometer correct its drift:
+
+   ```cpp
+   class GyroEstimator : public balancio::estimation::Estimator {
+   public:
+     GyroEstimator() : Estimator("gyro", {false}) {} // Traits: it doesn't estimate the speed
+
+     void start() override { state_.heading = 0; }
+
+     void update(const balancio::ImuSample &sample, const balancio::MotorCommand &) override {
+       const float lean = state_.leanFromVertical + sample.leanRate * balancio::kSamplePeriod;
+       state_.leanFromVertical = state_.leanFromBalance = lean + 0.01f * (-sample.accelForward - lean);
+       state_.leanRate = sample.leanRate;
+       state_.turnRate = sample.turnRate;
+       state_.heading += sample.turnRate * balancio::kSamplePeriod;
+     }
+
+     balancio::RobotState state() const override { return state_; }
+
+   private:
+     balancio::RobotState state_;
+   };
+   ```
+
+2. Add it with `balancer.add(gyro)`, or together with a controller.
+3. The simulator shows how far off each estimator is: `build/simulate tools/robots.txt all`. `E` over serial switches to it.
+
+Two optional functions let it learn: `learnAtRest()` with the motors off, for the bias of the gyro, and `learnFromPath()` in a run, for the lean at which the robot balances.
 
 ## Add a path
 

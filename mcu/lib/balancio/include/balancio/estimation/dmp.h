@@ -9,16 +9,21 @@ namespace balancio::estimation {
 /// balance at vertical, so it only suits the PID.
 class Dmp : public Estimator {
 public:
-  Dmp() : Estimator("dmp") {}
+  Dmp() : Estimator("dmp", {false}) {} // No speed
 
-  void update(const ImuSample &sample, const CommandHistory &, bool) override {
+  void start() override { state_.heading = 0; }
+
+  void update(const ImuSample &sample, const MotorCommand &) override {
     state_.leanFromVertical = state_.leanFromBalance = sample.dmpLean;
     state_.leanRate = sample.leanRate;
     state_.turnRate = sample.turnRate;
     state_.heading += sample.turnRate * kSamplePeriod;
   }
-  void start() override { state_.heading = 0; }
-  bool estimatesSpeed() const override { return false; }
+
+  RobotState state() const override { return state_; }
+
+private:
+  RobotState state_;
 };
 
 } // namespace balancio::estimation

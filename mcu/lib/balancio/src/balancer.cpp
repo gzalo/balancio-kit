@@ -8,7 +8,7 @@ namespace balancio {
 
 namespace {
 bool canUse(const control::Controller &controller, const estimation::Estimator &estimator) {
-  return !controller.traits().followsPath || estimator.estimatesSpeed();
+  return !controller.traits().followsPath || estimator.traits().estimatesSpeed;
 }
 } // namespace
 
@@ -56,7 +56,10 @@ bool Balancer::select(const char *controller, const char *estimator) {
 
 void Balancer::sense(const ImuSample &sample) {
   if (!running_) history_ = CommandHistory{};
-  for (estimation::Estimator *estimator : estimators_) estimator->update(sample, history_, !running_);
+  for (estimation::Estimator *estimator : estimators_) {
+    if (!running_) estimator->learnAtRest(sample);
+    estimator->update(sample, history_.back());
+  }
 }
 
 bool Balancer::canStart() const { return std::fabs(state().leanFromVertical) <= traits().maxStartLean; }
@@ -67,14 +70,14 @@ void Balancer::start() {
   running_ = true;
   history_ = CommandHistory{};
   for (estimation::Estimator *estimator : estimators_) estimator->start();
-  path_.reset(active_.estimator->distanceScale());
+  path_.reset(active_.estimator->traits().distanceScale);
   active_.controller->start();
 }
 
 MotorCommand Balancer::step() {
   if (traits().followsPath) {
     path_.update(state());
-    for (estimation::Estimator *estimator : estimators_) estimator->adaptBalancePoint(path_.positionError());
+    for (estimation::Estimator *estimator : estimators_) estimator->learnFromPath(path_.positionError());
   }
   const MotorCommand command = active_.controller->step(state(), path_, history_);
   std::copy_backward(history_.begin(), history_.end() - 1, history_.end());

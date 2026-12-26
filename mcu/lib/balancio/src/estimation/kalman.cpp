@@ -32,16 +32,27 @@ constexpr KalmanTuning kModelKalman = {
     0.60f,   // distanceScale: from the simulated robots
     control::mpc_weights::kKalman};
 
-void Kalman::update(const ImuSample &sample, const CommandHistory &history, bool motorsOff) {
-  if (motorsOff) learnGyroBias(sample);
+void Kalman::update(const ImuSample &sample, const MotorCommand &acting) {
   measuredLeanRate_ = sample.leanRate - leanRateBias_;
-  state_.turnRate = sample.turnRate - turnRateBias_;
-  state_.heading += state_.turnRate * kSamplePeriod;
+  turnRate_ = sample.turnRate - turnRateBias_;
+  heading_ += turnRate_ * kSamplePeriod;
   measureLean(sample);
-  runFilter((history.back().left + history.back().right) / 2);
+  runFilter((acting.left + acting.right) / 2);
 }
 
-void Kalman::learnGyroBias(const ImuSample &sample) {
+RobotState Kalman::state() const {
+  RobotState state;
+  state.leanFromVertical = measuredLean_; // Measured, not filtered: it decides whether the robot has fallen
+  state.leanFromBalance = filtered_[kLean] - balanceLean_;
+  state.leanRate = filtered_[kLeanRate];
+  state.speed = filtered_[kSpeed];
+  state.heading = heading_;
+  state.turnRate = turnRate_;
+  state.travelled = travelled_ * tuning_.distanceScale;
+  return state;
+}
+
+void Kalman::learnAtRest(const ImuSample &sample) {
   constexpr float kStill = 0.03f;   // [rad/s]
   constexpr float kLearning = 0.01f; // Per sample: it takes about a second
   if (std::fabs(sample.leanRate) >= kStill || std::fabs(sample.turnRate) >= kStill) return;
@@ -52,32 +63,32 @@ void Kalman::learnGyroBias(const ImuSample &sample) {
 // Follows the gyro, and drifts towards the accelerometer's lean over kCorrectionTime.
 void Kalman::measureLean(const ImuSample &sample) {
   constexpr float kCorrectionTime = 1.5f; // [s]
-  float &lean = state_.leanFromVertical;
   const float accelLean = std::atan2(-sample.accelForward, sample.accelUp);
   if (!hasMeasuredLean_) {
-    lean = accelLean;
+    measuredLean_ = accelLean;
     hasMeasuredLean_ = true;
   }
-  lean += measuredLeanRate_ * kSamplePeriod;
+  measuredLean_ += measuredLeanRate_ * kSamplePeriod;
   // The accelerometer only shows which way is down if it measures gravity and little else.
   const float norm = std::sqrt(sample.accelUp * sample.accelUp + sample.accelForward * sample.accelForward);
-  if (std::fabs(norm - 1.0f) < 0.15f) lean += kSamplePeriod / kCorrectionTime * (accelLean - lean);
+  if (std::fabs(norm - 1.0f) < 0.15f) {
+    measuredLean_ += kSamplePeriod / kCorrectionTime * (accelLean - measuredLean_);
+  }
 }
 
 void Kalman::start() {
-  filtered_[kLean] = state_.leanFromVertical;
+  filtered_[kLean] = measuredLean_;
   filtered_[kSpeed] = 0;
   filtered_[kLeanRate] = measuredLeanRate_;
-  state_.heading = travelled_ = 0;
+  heading_ = travelled_ = 0;
   balanceLean_ = tuning_.initialBalanceLean;
   runFilter(0);
 }
 
-void Kalman::adaptBalancePoint(float positionError) {
+void Kalman::learnFromPath(float positionError) {
   const float most = tuning_.maxBalanceLean;
   balanceLean_ -= tuning_.balanceAdaptation * positionError * kSamplePeriod;
   balanceLean_ = std::max(-most, std::min(balanceLean_, most));
-  state_.leanFromBalance = filtered_[kLean] - balanceLean_;
 }
 
 void Kalman::runFilter(float duty) {
@@ -93,17 +104,13 @@ void Kalman::runFilter(float duty) {
   }
   predicted[kLean] += modelUpright;
 
-  const float leanError = state_.leanFromVertical - predicted[kLean];
+  const float leanError = measuredLean_ - predicted[kLean];
   const float leanRateError = measuredLeanRate_ - predicted[kLeanRate];
   for (int i = 0; i < kStates; ++i) {
     filtered_[i] = predicted[i] + gains.correction[i][0] * leanError + gains.correction[i][1] * leanRateError;
   }
 
   travelled_ += filtered_[kSpeed] * kSamplePeriod;
-  state_.leanFromBalance = filtered_[kLean] - balanceLean_;
-  state_.speed = filtered_[kSpeed];
-  state_.leanRate = filtered_[kLeanRate];
-  state_.travelled = travelled_ * tuning_.distanceScale;
 }
 
 } // namespace balancio::estimation
