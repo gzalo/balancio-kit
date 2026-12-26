@@ -6,6 +6,7 @@
 #include <balancio/control/pid.h>
 #include <balancio/estimation/dmp.h>
 #include <balancio/estimation/kalman.h>
+#include <balancio/robot.h>
 
 namespace balancio {
 
@@ -17,13 +18,17 @@ struct Plugins {
   control::Mpc mpc;
   control::Pid pid;
 
-  estimation::Kalman kalmanFitted{"kalman-fitted", estimation::kFittedKalman};
-  estimation::Kalman kalmanModel{"kalman-model", estimation::kModelKalman};
+  estimation::Kalman kalmanFitted;
+  estimation::Kalman kalmanModel;
   estimation::Dmp dmp;
 
   Balancer balancer;
 
-  Plugins() {
+  /// @param robot  Its numbers. They are copied.
+  explicit Plugins(const Robot &robot = Robot())
+      : lqr(robot, robot.lqr), mpc(robot, robot.mpc), pid(robot.pid),
+        kalmanFitted("kalman-fitted", robot, robot.kalmanFitted),
+        kalmanModel("kalman-model", robot, robot.kalmanModel) {
     balancer.add(lqr, kalmanFitted); // The default
     balancer.add(mpc, kalmanModel);
     balancer.add(pid, dmp);

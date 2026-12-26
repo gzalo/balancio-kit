@@ -3,18 +3,9 @@
 #include <algorithm>
 #include <cmath>
 
-#include <balancio/robot_model.h>
-
 namespace balancio::control {
 
 namespace {
-// Tuned on simulated robots with the play of the real gears, about 8 degrees each way at the wheel.
-constexpr float kFriction = 0.0434f; // Of the gears, as duty
-constexpr float kTurnDuty = 0.03f;   // Added to one motor and taken from the other to turn
-// Added and subtracted in turn, so that the gears keep crossing their play instead of getting stuck on one
-// side of it. Without it the robot rocks more. It makes the motors buzz.
-constexpr float kDither = 0.15f;
-
 constexpr int kSamplesPerStage = 2;
 
 Traits mpcTraits() {
@@ -26,7 +17,8 @@ Traits mpcTraits() {
 float limit(float duty) { return std::max(-1.0f, std::min(duty, 1.0f)); }
 } // namespace
 
-Mpc::Mpc() : Controller("mpc", mpcTraits()) {}
+Mpc::Mpc(const RobotModel &robot, const MpcTuning &tuning)
+    : Controller("mpc", mpcTraits()), robot_(robot), tuning_(tuning) {}
 
 void Mpc::start() {
   solver_.reset();
@@ -48,7 +40,7 @@ MotorCommand Mpc::step(const RobotState &state, const guidance::Tracker &path, c
   x[Solver::kTurnRate] = state.turnRate;
   guidance::Tracker::Lookahead target = path.lookAhead();
   for (int i = kMotorDelaySamples - 1; i >= 0; --i) {
-    const float lost = gearFriction(kFriction, x[Solver::kSpeed], x[Solver::kLeanRate]);
+    const float lost = robot_.gearFriction(tuning_.friction, x[Solver::kSpeed], x[Solver::kLeanRate]);
     const float duties[Solver::NU] = {history[i].left - lost, history[i].right - lost};
     float next[Solver::NX];
     Solver::simulate(x, duties, kSamplePeriod, next);
@@ -57,9 +49,9 @@ MotorCommand Mpc::step(const RobotState &state, const guidance::Tracker &path, c
   }
 
   // What the plan leaves out, at the time the command acts.
-  const float cruise = target.speed * kDutyPerSpeed;
-  const float friction = kFriction * std::tanh(target.speed / 0.03f);
-  const float turn = kTurnDuty * std::tanh(target.turnRate / 0.2f);
+  const float cruise = target.speed * robot_.dutyPerSpeed();
+  const float friction = tuning_.friction * std::tanh(target.speed / 0.03f);
+  const float turn = tuning_.turnDuty * std::tanh(target.turnRate / 0.2f);
 
   float reference[Solver::N + 1][Solver::NX]{}; // Upright and not rocking, so lean and lean rate stay 0
   for (auto &stage : reference) {
@@ -76,7 +68,7 @@ MotorCommand Mpc::step(const RobotState &state, const guidance::Tracker &path, c
   if (!middleOfStage_) solver_.shift();
 
   ditherUp_ = !ditherUp_;
-  const float extra = friction + (ditherUp_ ? kDither : -kDither);
+  const float extra = friction + (ditherUp_ ? tuning_.dither : -tuning_.dither);
   return {limit(plannedDuties_[0] + extra - turn), limit(plannedDuties_[1] + extra + turn)};
 }
 

@@ -26,7 +26,7 @@ bool PidGains::valid() const {
          std::isfinite(kd) && kd >= 0 && kd <= 100;
 }
 
-Pid::Pid() : Controller("pid", pidTraits()) {}
+Pid::Pid(const PidGains &initialGains) : Controller("pid", pidTraits()), gains(initialGains) {}
 
 void Pid::start() {
   hasLastLean_ = false;

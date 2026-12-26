@@ -129,7 +129,7 @@ void testSigns() {
     }
     assert(sum > 0.1f);
   }
-  balancio::control::Pid pid;
+  balancio::control::Pid pid{balancio::Robot().pid};
   pid.driveCommand = {0, 0.2f};
   const auto duty = pid.step({}, {}, {});
   assert(duty.left == -0.2f && duty.right == 0.2f);
@@ -297,6 +297,45 @@ void testOwnEstimator() {
   assert(recorder.calls == "rus"); // The PID doesn't
 }
 
+void testLqrDelay() {
+  // The robot hasn't felt the first command yet, so the second one goes further.
+  const balancio::Robot robot;
+  balancio::control::Lqr lqr{robot, robot.lqr};
+  lqr.start();
+  balancio::RobotState leaning;
+  leaning.leanFromBalance = 0.1f;
+  const float first = lqr.step(leaning, {}, {}).left;
+  assert(lqr.step(leaning, {}, {}).left > 1.2f * first);
+}
+
+// A robot with other numbers reaches every controller and estimator that uses them.
+void testOtherRobot() {
+  const auto firstDuty = [](const balancio::Robot &robot, const char *name) {
+    balancio::Plugins p{robot};
+    assert(p.balancer.select(name));
+    p.balancer.sense({0, 0, std::cos(0.1f), -std::sin(0.1f), 0.1f});
+    p.balancer.start();
+    return p.balancer.step().left;
+  };
+  const balancio::Robot original;
+  const auto changes = [&](const char *name, auto change) {
+    balancio::Robot robot;
+    change(robot);
+    return firstDuty(robot, name) != firstDuty(original, name);
+  };
+  assert(changes("lqr", [](auto &r) { r.lqr.lean *= 1.1f; }) && changes("mpc", [](auto &r) { r.mpc.dither = 0; }));
+  assert(changes("pid", [](auto &r) { r.pid.kp *= 0.9f; }));
+  assert(changes("lqr", [](auto &r) { r.kalmanFitted.initialBalanceLean = 0; }));
+  assert(changes("mpc", [](auto &r) { r.kalmanModel.initialBalanceLean = 0; }));
+  assert(!changes("mpc", [](auto &r) { r.lqr.lean *= 1.1f, r.kalmanFitted.initialBalanceLean = 0; }));
+
+  // Larger wheels turn slower at the same speed, so they need less duty.
+  balancio::RobotModel large = original;
+  large.wheelRadius *= 2;
+  assert(std::fabs(large.dutyPerSpeed() - original.dutyPerSpeed() / 2) < 1e-6f);
+  assert(large.gearFriction(1, 0.01f, 0) < original.gearFriction(1, 0.01f, 0));
+}
+
 int main() {
   testButton();
   testFall();
@@ -305,6 +344,8 @@ int main() {
   testSigns();
   testOwnController();
   testOwnEstimator();
+  testLqrDelay();
+  testOtherRobot();
   testGuidance();
   std::puts("All passed.");
 }

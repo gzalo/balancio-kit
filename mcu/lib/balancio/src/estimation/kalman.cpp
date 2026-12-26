@@ -3,34 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include <balancio/robot_model.h>
-
-#include "../control/mpc/weights.h"
-
 namespace balancio::estimation {
-
-constexpr KalmanTuning kFittedKalman = {
-    0.075f,  // friction
-    0.0149f, // initialBalanceLean
-    0.07f,   // maxBalanceLean
-    0.02f,   // balanceAdaptation
-    false,   // modelIsRelative
-    0.79f,   // distanceScale: 0.87 m measured for 1.10 m estimated, once
-    {{{1.0028304f, 0.014338716f, 0.009536366f},
-      {-0.0057498537f, 0.79047128f, 0.0068807498f},
-      {0.55352525f, 2.7093267f, 0.91342265f}},
-     {-0.014006058f, 0.20466766f, -2.6464703f},
-     {{0.033442238f, 0.0010295734f}, {0.016370173f, 0.0083645761f}, {0.0041182937f, 0.96377251f}}}};
-
-// Tuned on simulated robots with the play of the real gears, about 8 degrees each way at the wheel.
-constexpr KalmanTuning kModelKalman = {
-    0.0434f, // friction
-    0.07f,   // initialBalanceLean
-    0.16f,   // maxBalanceLean
-    0.005f,  // balanceAdaptation
-    true,    // modelIsRelative
-    0.60f,   // distanceScale: from the simulated robots
-    control::mpc_weights::kKalman};
 
 void Kalman::update(const ImuSample &sample, const MotorCommand &acting) {
   measuredLeanRate_ = sample.leanRate - leanRateBias_;
@@ -93,7 +66,7 @@ void Kalman::learnFromPath(float positionError) {
 
 void Kalman::runFilter(float duty) {
   const KalmanGains &gains = tuning_.gains;
-  const float effectiveDuty = duty - gearFriction(tuning_.friction, filtered_[kSpeed], filtered_[kLeanRate]);
+  const float effectiveDuty = duty - robot_.gearFriction(tuning_.friction, filtered_[kSpeed], filtered_[kLeanRate]);
   const float modelUpright = tuning_.modelIsRelative ? balanceLean_ : 0;
 
   float predicted[kStates];

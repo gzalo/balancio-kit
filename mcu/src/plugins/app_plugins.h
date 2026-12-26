@@ -16,4 +16,18 @@
 ///     AppPlugins() { balancer.add(mine, kalmanFitted); } // With the estimator it works best with
 ///   };
 /// @endcode
+///
+/// For a robot with other numbers, change them here too:
+///
+/// @code
+///   inline balancio::Robot myRobot() {
+///     balancio::Robot robot; // This Balancio
+///     robot.wheelRadius = 0.040f;
+///     return robot;
+///   }
+///
+///   struct AppPlugins : balancio::Plugins {
+///     AppPlugins() : Plugins(myRobot()) {}
+///   };
+/// @endcode
 struct AppPlugins : balancio::Plugins {};

@@ -1,9 +1,16 @@
 #pragma once
 
 #include <balancio/estimation/estimator.h>
-#include <balancio/estimation/kalman_gains.h>
+#include <balancio/robot_model.h>
 
 namespace balancio::estimation {
+
+/// The numbers of the filter's lean, speed and lean rate, in that order.
+struct KalmanGains {
+  float transition[3][3]; ///< How the state now depends on the one a sample before
+  float input[3];         ///< And on the duty
+  float correction[3][2]; ///< How much to trust the measured lean and lean rate over that prediction
+};
 
 struct KalmanTuning {
   float friction;           ///< Of the gears, as duty
@@ -15,9 +22,6 @@ struct KalmanTuning {
   KalmanGains gains;
 };
 
-extern const KalmanTuning kFittedKalman; ///< Fitted to real runs with the LQR, batteries at 7.6 V
-extern const KalmanTuning kModelKalman;  ///< From the MPC's model of the robot
-
 /// Estimates everything, including the speed, which no sensor of the robot measures.
 ///
 /// 1. The gyro gives the lean, and the accelerometer slowly corrects its drift.
@@ -27,8 +31,8 @@ extern const KalmanTuning kModelKalman;  ///< From the MPC's model of the robot
 /// It doesn't use the DMP's lean, which overshoots by about 17 % in motion.
 class Kalman : public Estimator {
 public:
-  Kalman(const char *name, const KalmanTuning &tuning)
-      : Estimator(name, {true, tuning.distanceScale}), tuning_(tuning) {}
+  Kalman(const char *name, const RobotModel &robot, const KalmanTuning &tuning)
+      : Estimator(name, {true, tuning.distanceScale}), robot_(robot), tuning_(tuning) {}
 
   void start() override;
   void update(const ImuSample &sample, const MotorCommand &acting) override;
@@ -42,6 +46,7 @@ private:
   void measureLean(const ImuSample &sample);
   void runFilter(float duty);
 
+  const RobotModel robot_;
   const KalmanTuning tuning_;
 
   float leanRateBias_ = 0, turnRateBias_ = 0; // Of the gyro [rad/s]

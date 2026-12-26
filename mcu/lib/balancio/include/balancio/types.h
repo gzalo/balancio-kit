@@ -1,5 +1,7 @@
 #pragma once
 
+#include <balancio/robot_model.h>
+
 #include <array>
 
 /// @file
@@ -24,9 +26,6 @@ struct MotorCommand {
   float left;
   float right;
 };
-
-/// The motors react to a command this many samples after it is sent.
-constexpr int kMotorDelaySamples = 3;
 
 /// The last commands sent, newest first. The last element, back(), is the one acting on the wheels now.
 using CommandHistory = std::array<MotorCommand, kMotorDelaySamples + 1>;

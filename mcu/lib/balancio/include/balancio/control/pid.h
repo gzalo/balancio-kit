@@ -12,7 +12,6 @@ struct PidGains {
   /// Whether they are safe to try: finite, not negative and not absurdly large.
   bool valid() const;
 };
-constexpr PidGains kDefaultPidGains = {700.0f, 3500.0f, 6.0f};
 
 /// Keeps the robot at a given lean. It doesn't know its position or speed, so it drifts, and falls if the
 /// robot doesn't balance near vertical. It is the one to drive by hand and to tune over Bluetooth.
@@ -25,9 +24,9 @@ public:
   };
 
   DriveCommand driveCommand{0, 0}; ///< Set it at any time; {0, 0} stands
-  PidGains gains = kDefaultPidGains; ///< Set them at any time
+  PidGains gains;                    ///< Set them at any time
 
-  Pid();
+  explicit Pid(const PidGains &gains);
 
   void start() override;
   MotorCommand step(const RobotState &state, const guidance::Tracker &path, const CommandHistory &history) override;
