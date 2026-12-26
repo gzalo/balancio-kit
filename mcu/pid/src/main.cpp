@@ -3,10 +3,12 @@
 #include <Preferences.h>
 #include <cmath>
 
+#include "balance.h"
 #include "ble.h"
 #include "config.h"
 #include "dc_motor.h"
 #include "imu.h"
+#include "run_log.h"
 #include "state.h"
 #include "timer.h"
 
@@ -44,6 +46,11 @@ bool enabled = false;
 bool imuReady = false;
 bool hasSample = false;
 bool storageReady = false;
+bool stateFeedback = true; // Balance with BalanceController instead of the PID
+BalanceController balance;
+RunLog runLog;
+float driveDistance = 0; // Driven once, 8 s after enabling [m]
+bool logging = false; // Send every IMU sample and motor duty, for replay through the EKF
 uint32_t sampleMs = 0;
 
 double pitchInput = 0;
@@ -117,7 +124,7 @@ TuneResult handleTune(const TuneCommand &command, uint32_t now) {
     return TuneResult::ok;
   }
   if (command.opcode == 'B') {
-    if (tune.active || !enabled || !imuFresh(now) || std::abs(pitchError()) > kTuningStartLimit) {
+    if (stateFeedback || tune.active || !enabled || !imuFresh(now) || std::abs(pitchError()) > kTuningStartLimit) {
       return TuneResult::notReady;
     }
     tune.active = true;
@@ -263,6 +270,120 @@ void runImuCalibration() {
   handleEnableButton(millis(), true);
 }
 
+// Temporary: motor identification with the wheels off the ground. At each duty it sends battery
+// voltage and 1 s of raw accelerometer samples; motor speed is the vibration frequency.
+// countTurns: 20 s of the left motor at one slow duty, to count wheel turns by eye.
+void runMotorTest(bool countTurns) {
+  if (enabled || tune.active || !imuReady) {
+    Serial.println("Disable the motors and check the IMU before the motor test.");
+    return;
+  }
+  constexpr int duties[] = {0, 15, 25, 35, 45, 60, 80, 100, 130, 170, 210, 255};
+  constexpr int kSamples = 1000;
+  static int16_t samples[kSamples][3];
+  while (Serial.available()) Serial.read();
+  Serial.println("Motor test: starts in 3 s. Any key or the enable button stops it.");
+  imu.startRaw();
+  bool aborted = false;
+  const auto stopRequested = [&] {
+    aborted = aborted || Serial.available() || digitalRead(PIN_ENABLE_BUTTON) == LOW;
+    return aborted;
+  };
+  const auto hold = [&](uint32_t duration) {
+    const uint32_t start = millis();
+    while (!stopRequested() && millis() - start < duration) delay(2);
+  };
+  hold(3000);
+  for (int run = 0; run < (countTurns ? 1 : 4) && !aborted; ++run) {
+    const bool leftWheel = run < 2;
+    const int sign = run % 2 ? -1 : 1;
+    for (const int duty : duties) {
+      if (countTurns && duty != 60) continue;
+      const int pwm = sign * duty;
+      motors.drive(leftWheel ? pwm : 0, leftWheel ? 0 : pwm, millis(), false);
+      hold(countTurns ? 9000 : 500);
+      uint32_t millivolts = 0;
+      const uint32_t start = micros();
+      for (int i = 0; i < kSamples && !stopRequested(); ++i) {
+        while (micros() - start < i * 1000u) {}
+        imu.readRawAccel(samples[i]);
+        if (i % 50 == 0) millivolts += analogReadMilliVolts(PIN_BATTERY_SENSE);
+      }
+      const uint32_t elapsed = micros() - start;
+      if (aborted) break;
+      Serial.printf("CAP wheel=%c pwm=%d battery=%.3f us=%lu bytes=%u\n", leftWheel ? 'L' : 'R', pwm,
+                    millivolts / 20 * 133.0f / 33.0f / 1000.0f, static_cast<unsigned long>(elapsed),
+                    static_cast<unsigned>(sizeof(samples)));
+      Serial.write(reinterpret_cast<const uint8_t *>(samples), sizeof(samples));
+      Serial.println();
+      if (countTurns) {
+        Serial.flush();
+        while (!stopRequested() && micros() - start < 11000000u) delay(1);
+      }
+    }
+    motors.stop();
+    hold(1000);
+  }
+  motors.stop();
+  Serial.println(aborted ? "Motor test stopped." : "Motor test done.");
+  while (Serial.available()) Serial.read();
+  imuReady = imu.startDmp(imuOffsets);
+  hasSample = false;
+  handleEnableButton(millis(), true);
+}
+
+void updateStateFeedback(uint32_t now, bool freshReading) {
+  static bool running = false;
+  static uint32_t startedAt = 0;
+  static bool driven = false;
+  if (!freshReading && imuFresh(now)) return; // Keep the last duty.
+  if (freshReading) {
+    const float gyro = imu.rawGyro()[0] / 16.4f * DEG_TO_RAD;
+    const float yawGyro = imu.rawGyro()[1] / 16.4f * DEG_TO_RAD;
+    balance.sense(gyro, yawGyro, imu.rawAccel()[1] / 16384.0f, imu.rawAccel()[2] / 16384.0f, !enabled);
+  }
+  const float limit = running ? BalanceController::kFallLean : BalanceController::kStartLean;
+  if (stateFeedback && enabled && std::abs(balance.lean()) > limit) {
+    enabled = false; // Stays off until the button is pressed again.
+  }
+  if (!stateFeedback || !enabled) {
+    if (stateFeedback) stopMotors();
+    if (running) {
+      Serial.printf("RUN travelled=%.3f m heading=%.1f deg\n", balance.travelled(),
+                    balance.heading() * RAD_TO_DEG);
+      digitalWrite(PIN_LEDB, HIGH);
+      runLog.save(balance.travelled(), balance.heading());
+      digitalWrite(PIN_LEDB, LOW);
+      hasSample = false; // The IMU queue overflowed meanwhile.
+      handleEnableButton(millis(), true);
+    }
+    running = false;
+    return;
+  }
+  if (!running) {
+    balance.reset();
+    running = true;
+    driven = false;
+    startedAt = now;
+    runLog.start();
+  }
+  if (driveDistance != 0 && !driven && now - startedAt >= 8000) {
+    driven = true;
+    Serial.printf("DRIVE %.2f m from travelled=%.3f\n", driveDistance, balance.travelled());
+    balance.drive(driveDistance);
+    runLog.markDrive();
+  }
+  // The firmware's left motor is the right wheel seen from behind, and its forward is backward.
+  const auto duty = balance.step();
+  const int left = -static_cast<int>(std::lround(duty.right * 255));
+  const int right = -static_cast<int>(std::lround(duty.left * 255));
+  pitchOutput = (left + right) / 2;
+  motors.drive(left, right, now, false);
+  const auto &g = imu.rawGyro();
+  const auto &a = imu.rawAccel();
+  runLog.add({{g[0], g[1]}, {a[1], a[2]}, {static_cast<int16_t>(left), static_cast<int16_t>(right)}});
+}
+
 void updateMotors(uint32_t now, bool freshReading) {
   if (!enabled || !imuFresh(now) || !state.isPitchWithinRange()) {
     stopMotors();
@@ -304,7 +425,14 @@ void report(uint32_t now, bool freshReading) {
     const float motorPwm = (motors.leftOutput().pwm + motors.rightOutput().pwm) / 2.0f;
     bleTuneTelemetry(tuningFlags(now), pitchError(), motorPwm, sampleMs);
   }
-  if (freshReading && now - lastSerial >= 100) {
+  if (freshReading && logging) {
+    const auto &q = imu.rawQuaternion();
+    const auto &g = imu.rawGyro();
+    const auto &a = imu.rawAccel();
+    Serial.printf("I,%lu,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", static_cast<unsigned long>(now), q[0], q[1],
+                  q[2], q[3], g[0], g[1], g[2], motors.leftOutput().pwm, motors.rightOutput().pwm, a[0],
+                  a[1], a[2]);
+  } else if (freshReading && now - lastSerial >= 100) {
     lastSerial = now;
     const auto left = motors.leftOutput();
     const auto right = motors.rightOutput();
@@ -340,6 +468,7 @@ void setup() {
   pitchControl.SetOutputLimits(-255, 255);
   pitchControl.SetSampleTime(5);
   applyGains(gains);
+  runLog.init();
   bleInit();
   timerInit();
   Serial.println("Balancio ready. With motors disabled, send C for IMU calibration or B for reversal assist.");
@@ -364,7 +493,10 @@ void loop() {
   }
   checkTune(now);
   serviceBle(now);
-  updateMotors(now, freshReading);
+  updateStateFeedback(now, freshReading);
+  if (!stateFeedback) {
+    updateMotors(now, freshReading);
+  }
 
   const bool fallen = hasSample && !state.isPitchWithinRange();
   if (enabled) {
@@ -376,6 +508,24 @@ void loop() {
   const int key = Serial.read();
   if (key == 'c' || key == 'C') {
     runImuCalibration();
+  } else if (key == 'm' || key == 'M') {
+    runMotorTest(false);
+  } else if (key == 'q' || key == 'Q') {
+    if (enabled || tune.active) {
+      Serial.println("Disable the motors before changing the controller.");
+    } else {
+      stateFeedback = !stateFeedback;
+      Serial.printf("Controller: %s\n", stateFeedback ? "state feedback" : "PID");
+    }
+  } else if (key == 'g' || key == 'G') {
+    driveDistance = driveDistance == 0 ? 1.0f : 0.0f;
+    Serial.printf("Drive after enabling: %.2f m\n", driveDistance);
+  } else if ((key == 'd' || key == 'D') && !enabled) {
+    runLog.dump();
+  } else if (key == 'l' || key == 'L') {
+    logging = !logging;
+  } else if (key == 'n' || key == 'N') {
+    runMotorTest(true);
   } else if (key == 'b' || key == 'B') {
     if (enabled || tune.active) {
       Serial.println("Disable the motors before adjusting reversal assist.");

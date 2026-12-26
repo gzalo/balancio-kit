@@ -4,7 +4,7 @@ This is a fork of the Balancio Kit project created by [LINAR](https://github.com
 
 ## ESP32 firmware
 
-The `mcu/pid` firmware balances the robot, calibrates its MPU6050, and accepts pitch PID changes over BLE. On startup it flashes the red, green, and blue LEDs in sequence twice, loads the board's saved settings or the defaults in `mcu/pid/include/config.h`, and starts with the motors disabled.
+The `mcu/pid` firmware balances the robot, calibrates its MPU6050, and accepts pitch PID changes over BLE. It starts with a state-feedback controller that holds position and heading. Send `Q` over serial with the motors disabled to use the pitch PID instead. BLE driving and PID tuning need the PID. On startup it flashes the red, green, and blue LEDs in sequence twice, loads the board's saved settings or the defaults in `mcu/pid/include/config.h`, and starts with the motors disabled.
 
 Build and upload from the repository root. Replace `<port>` with the board's serial port.
 
@@ -22,7 +22,7 @@ With the motors disabled, send `C` over serial to start. Rest the board in 12 di
 
 ## Pitch PID tuning
 
-Close any other BLE controller connected to the robot. Keep the robot on its wheels with room to move. Start the tuner, set the robot upright, and press the hardware enable button when prompted. The script measures recovery from small, repeatable pitch commands as it tests gains around the current settings. Exceeding the tuning tilt or sustained PWM limit, losing telemetry, or canceling the session stops the motors and restores the previous gains. Keep the hardware enable button within reach.
+Close any other BLE controller connected to the robot. Keep the robot on its wheels with room to move. Send `Q` over serial to select the PID. Start the tuner, set the robot upright, and press the hardware enable button when prompted. The script measures recovery from small, repeatable pitch commands as it tests gains around the current settings. Exceeding the tuning tilt or sustained PWM limit, losing telemetry, or canceling the session stops the motors and restores the previous gains. Keep the hardware enable button within reach.
 
 ```sh
 python -m pip install bleak

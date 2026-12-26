@@ -31,6 +31,11 @@ bool Imu::startDmp(const ImuOffsets &offsets) {
   return true;
 }
 
+void Imu::startRaw() {
+  mpu_.setDMPEnabled(false);
+  mpu_.setDLPFMode(MPU6050_DLPF_BW_256); // Accelerometer: 260 Hz bandwidth, 1 kHz rate
+}
+
 ImuOffsets Imu::readOffsets() {
   return {{mpu_.getXAccelOffset(), mpu_.getYAccelOffset(), mpu_.getZAccelOffset()},
           {mpu_.getXGyroOffset(), mpu_.getYGyroOffset(), mpu_.getZGyroOffset()}};
@@ -57,6 +62,9 @@ bool Imu::getYPR(float &yaw, float &pitch, float &roll) {
     Quaternion q;
     VectorFloat gravity;
     float ypr[3];
+    mpu_.dmpGetQuaternion(rawQuat_.data(), fifoBuffer);
+    mpu_.dmpGetGyro(rawGyro_.data(), fifoBuffer);
+    mpu_.dmpGetAccel(rawAccel_.data(), fifoBuffer);
     mpu_.dmpGetQuaternion(&q, fifoBuffer);
     mpu_.dmpGetGravity(&gravity, &q);
     mpu_.dmpGetYawPitchRoll(ypr, &q, &gravity);
@@ -88,6 +96,11 @@ void Imu::measureGyro(float *ay, float *az, float *gx, float *gz) {
   az_ = 4 * (az_b / 65535.0);         // g
   gx_ = 2 * 250 * (gx_b / (65535.0)); // deg/s
   gz_ = 2 * 250 * (gz_b / (65535.0)); // deg/s
+
+  *ay = ay_;
+  *az = az_;
+  *gx = gx_;
+  *gz = gz_;
 }
 
 float Imu::measurePitch() {

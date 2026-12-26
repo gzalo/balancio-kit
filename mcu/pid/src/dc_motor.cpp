@@ -8,7 +8,7 @@
 
 namespace {
 constexpr int kMaxPwm = 255;
-constexpr int kPwmFrequency = 200;
+constexpr int kPwmFrequency = 20000;
 constexpr int kMinReversalPwm = 12;
 constexpr int kMaxAssistDemand = 90;
 constexpr uint32_t kDirectionConfirmMs = 10;
@@ -24,19 +24,17 @@ int limitPwm(int pwm) {
 } // namespace
 
 Motors::Motors()
-    : left_{PIN_ENA, PIN_IN2, PIN_IN1, 0}, right_{PIN_ENB, PIN_IN3, PIN_IN4, 1} {}
+    : left_{PIN_IN2, PIN_IN1, 0, 1}, right_{PIN_IN3, PIN_IN4, 2, 3} {}
 
 void Motors::Wheel::init() {
-  pinMode(forwardPin, OUTPUT);
-  pinMode(reversePin, OUTPUT);
-  digitalWrite(forwardPin, LOW);
-  digitalWrite(reversePin, LOW);
-  ledcSetup(channel, kPwmFrequency, 8);
-  ledcAttachPin(enablePin, channel);
-  ledcWrite(channel, 0);
+  ledcSetup(forwardChannel, kPwmFrequency, 8);
+  ledcSetup(reverseChannel, kPwmFrequency, 8);
+  ledcAttachPin(forwardPin, forwardChannel);
+  ledcAttachPin(reversePin, reverseChannel);
 }
 
 void Motors::init() {
+  pinMode(PIN_MOTOR_ENABLE, OUTPUT);
   left_.init();
   right_.init();
   stop();
@@ -44,32 +42,22 @@ void Motors::init() {
 
 void Motors::Wheel::apply(int pwm) {
   pwm = limitPwm(pwm);
-  if (pwm == output.pwm) {
-    return;
-  }
-
-  if (pwm == 0 || output.pwm == 0 || (pwm > 0) != (output.pwm > 0)) {
-    ledcWrite(channel, 0);
-    // Release the old direction before asserting the opposite input.
-    digitalWrite(forwardPin, LOW);
-    digitalWrite(reversePin, LOW);
-    if (pwm != 0) {
-      digitalWrite(pwm > 0 ? forwardPin : reversePin, HIGH);
-    }
-  }
-  if (pwm != 0) {
-    ledcWrite(channel, std::abs(pwm));
-  }
+  // Slow decay: one input stays high and the other pulses low, so the motor brakes between pulses.
+  ledcWrite(forwardChannel, pwm >= 0 ? kMaxPwm : kMaxPwm + pwm);
+  ledcWrite(reverseChannel, pwm >= 0 ? kMaxPwm - pwm : kMaxPwm);
   output.pwm = pwm;
 }
 
 void Motors::Wheel::stop() {
   requested = 0;
   direction = pendingDirection = assistDirection = 0;
-  apply(0);
+  ledcWrite(forwardChannel, 0);
+  ledcWrite(reverseChannel, 0);
+  output.pwm = 0;
 }
 
 void Motors::stop() {
+  digitalWrite(PIN_MOTOR_ENABLE, LOW);
   left_.stop();
   right_.stop();
 }
@@ -121,6 +109,7 @@ void Motors::drive(int leftPwm, int rightPwm, uint32_t now, bool assistAllowed) 
   const int assist = assistAllowed ? reversalAssist_ : 0;
   left_.command(leftPwm, now, assist);
   right_.command(rightPwm, now, assist);
+  digitalWrite(PIN_MOTOR_ENABLE, HIGH);
 }
 
 void Motors::refresh(uint32_t now) {

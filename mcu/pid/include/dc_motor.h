@@ -21,13 +21,14 @@ public:
 
 private:
   struct Wheel {
-    Wheel(uint8_t enable, uint8_t forward, uint8_t reverse, uint8_t pwmChannel)
-        : enablePin(enable), forwardPin(forward), reversePin(reverse), channel(pwmChannel) {}
+    Wheel(uint8_t forward, uint8_t reverse, uint8_t forwardPwm, uint8_t reversePwm)
+        : forwardPin(forward), reversePin(reverse), forwardChannel(forwardPwm),
+          reverseChannel(reversePwm) {}
 
-    const uint8_t enablePin;
     const uint8_t forwardPin;
     const uint8_t reversePin;
-    const uint8_t channel;
+    const uint8_t forwardChannel;
+    const uint8_t reverseChannel;
     Output output{};
     int requested = 0;
     int direction = 0;

@@ -20,6 +20,12 @@ public:
   float measurePitch();
   float updatePitch(float currentAngle);
   float updateYaw(float currentYaw);
+  void startRaw(); // Call startDmp() afterwards to restore angle estimation.
+  void readRawAccel(int16_t *xyz) { mpu_.getAcceleration(&xyz[0], &xyz[1], &xyz[2]); }
+  // From the last getYPR() packet: quaternion (w, x, y, z) / 16384, gyro at +-2000 deg/s, accel at +-2 g.
+  const std::array<int16_t, 4> &rawQuaternion() const { return rawQuat_; }
+  const std::array<int16_t, 3> &rawGyro() const { return rawGyro_; }
+  const std::array<int16_t, 3> &rawAccel() const { return rawAccel_; }
   bool getYPR(float &yaw, float &pitch, float &roll);
 
 private:
@@ -29,6 +35,9 @@ private:
 
   MPU6050 mpu_;
   ImuOffsets startupOffsets_{};
+  std::array<int16_t, 4> rawQuat_{};
+  std::array<int16_t, 3> rawGyro_{};
+  std::array<int16_t, 3> rawAccel_{};
   float az_;
   float ay_;
   float gx_;

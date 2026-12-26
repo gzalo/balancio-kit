@@ -33,12 +33,13 @@ constexpr float kUprightPitch = 1.5707f;
 #define Y_GYRO_OFFSET 62
 #define Z_GYRO_OFFSET -2
 
-#define PIN_ENA 23
+#define PIN_MOTOR_ENABLE 23 // DRV8833 nSLEEP, shared by both motors
 #define PIN_IN1 22
 #define PIN_IN2 21
 #define PIN_IN3 19
 #define PIN_IN4 18
-#define PIN_ENB 5
+
+#define PIN_BATTERY_SENSE 36 // VIN through 100k/33k
 
 #define PIN_SDA 26
 #define PIN_SCL 27
