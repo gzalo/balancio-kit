@@ -113,6 +113,54 @@ void testBoardToBalancer() {
   assert(turning.board.motors.left == -0.2f && turning.board.motors.right == 0.2f);
 }
 
+void testPowerButton() {
+  Rig r;
+  r.press(100);
+  r.board.powerDown = true;
+  r.wait(500);
+  r.board.powerDown = false;
+  r.wait(500);
+  assert(r.board.motors.on && !r.board.off); // A short press does nothing
+  r.board.powerDown = true;
+  r.wait(1200);
+  assert(r.board.off && !r.board.motors.on && r.board.saved == 1); // Motors first, and the run isn't lost
+
+  Rig starting;
+  starting.board.powerDown = true; // Still down from switching on
+  starting.board.powerButton.reset(true, fakeMillis);
+  starting.wait(5000);
+  assert(!starting.board.off);
+}
+
+void testBattery() {
+  // The same command with a full battery, with and without the correction. The PID gives it at once.
+  const auto duty = [](float volts, bool correct) {
+    Rig r;
+    r.board.battery.now = volts;
+    r.runner.begin();
+    assert(r.runner.correctBattery(correct) == (volts > 2));
+    assert(r.runner.use(r.plugins.pid, r.plugins.dmp));
+    r.plugins.pid.driveCommand = {0, 0.2f};
+    r.press(100);
+    assert(r.runner.command().right == 0.2f); // The estimators and the models see the uncorrected one
+    return r.board.motors.right;
+  };
+  assert(duty(8.4f, false) == 0.2f && duty(0.57f, true) == 0.2f); // Off, or not measured: as it was
+  assert(std::fabs(duty(8.4f, true) * 8.4f - 0.2f * 7.6f) < 1e-4f); // The same volts at the motor
+  assert(std::fabs(duty(7.0f, true) * 7.0f - 0.2f * 7.6f) < 1e-4f);
+  assert(duty(4.7f, true) < 0.26f); // USB alone: limited
+
+  Rig r;
+  r.board.battery.now = 8;
+  r.runner.begin();
+  assert(!r.runner.correctsBattery() && r.runner.correctBattery(true)); // Off at first
+  Runner restarted{r.board, r.plugins.balancer, r.plugins.mpc};
+  restarted.begin();
+  assert(restarted.correctsBattery()); // Saved
+  r.press(100);
+  assert(!r.runner.correctBattery(false)); // Not while running
+}
+
 void testSelect() {
   Rig r;
   r.wait(100);
@@ -357,6 +405,8 @@ int main() {
   testFall();
   testLostImu();
   testBoardToBalancer();
+  testPowerButton();
+  testBattery();
   testSelect();
   testSigns();
   testOwnController();

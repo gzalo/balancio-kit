@@ -17,6 +17,7 @@ Console console(board, plugins.balancer, runner, remote);
 void setup() {
   Serial.begin(115200, SERIAL_8N1);
   board.begin();
+  runner.begin();
   remote.begin();
   Serial.println("Balancio ready.");
   console.help();

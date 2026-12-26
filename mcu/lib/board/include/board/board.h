@@ -27,13 +27,14 @@ public:
   Imu imu;
   Battery battery;
   Motors motors;
-  Button button;
+  Button button, powerButton;
   Leds leds;
   Settings settings;
   RunLog runLog;
 
   /// Starts everything, with the motors off, and flashes the LEDs. Uses the IMU offsets saved on this board
-  /// if there are any.
+  /// if there are any. Call it at the start of setup(): from rev 1.1 on, the board goes off again if
+  /// the power button is released before this.
   void begin();
 
   /// True once every 10 ms, the period of the control loop. Do nothing in loop() until then.
@@ -49,6 +50,14 @@ public:
   /// The button right now, without debouncing.
   bool buttonDown() const { return digitalRead(pins::kButton) == LOW; }
 
+  /// The power button right now, without debouncing. Always false before board rev 1.1, which has none.
+  bool powerButtonDown() const { return hasPowerButton_ && digitalRead(pins::kPowerButton) == LOW; }
+
+  /// Stops the motors and switches the board off, once the power button is released. Doesn't return. With USB
+  /// connected the ESP32 stays on: it waits for the next press, and restarts.
+  [[noreturn]] void powerOff();
+
 private:
+  bool hasPowerButton_ = false;
   ImuOffsets offsets_ = kDefaultImuOffsets;
 };

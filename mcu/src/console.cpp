@@ -13,7 +13,8 @@ void Console::help() const {
   }
   Serial.println("  E  next estimator      G  next route        C  IMU calibration\n"
                  "  D  send stored runs    L  stream samples    B  reversal assist\n"
-                 "  M  motor test          N  count turns       ?  this list");
+                 "  M  motor test          N  count turns       V  battery correction\n"
+                 "  ?  this list");
 }
 
 void Console::update(uint32_t now) {
@@ -43,9 +44,9 @@ void Console::report(uint32_t now) {
   lastReport_ = now;
   const float lean = runner_.sample().dmpLean;
   const float wanted = -(runner_.command().left + runner_.command().right) / 2 * 255;
-  Serial.printf("Lean: %.4f rad (%.2f deg), target %.4f, PWM req/L/R %.0f/%d/%d, flips L/R %lu/%lu, t=%lu\n", lean,
+  Serial.printf("Lean: %.4f rad (%.2f deg), target %.4f, PWM req/L/R %.0f/%d/%d, flips L/R %lu/%lu, battery %.2f V, t=%lu\n", lean,
                 lean * RAD_TO_DEG, remote_.wantedLean(), wanted, left.pwm, right.pwm,
-                static_cast<unsigned long>(left.reversals), static_cast<unsigned long>(right.reversals),
+                static_cast<unsigned long>(left.reversals), static_cast<unsigned long>(right.reversals), runner_.volts(),
                 static_cast<unsigned long>(now));
 }
 
@@ -79,6 +80,14 @@ void Console::handle(char key) {
   switch (key) {
     case 'E':
       nextEstimator();
+      break;
+    case 'V':
+      if (runner_.correctBattery(!runner_.correctsBattery())) {
+        Serial.printf("Battery %.2f V. Correction to the tuned voltage: %s.\n", runner_.volts(),
+                      runner_.correctsBattery() ? "on" : "off");
+      } else {
+        Serial.println("This board can't measure its battery.");
+      }
       break;
     case 'D':
       board_.runLog.dump();

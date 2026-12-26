@@ -2,10 +2,13 @@
 
 #include <Arduino.h>
 #include <algorithm>
+#include <cmath>
 
 namespace {
 constexpr uint32_t kImuTimeoutMs = 100;
 constexpr uint32_t kRouteAfterMs = 8000;
+constexpr char kBatteryKey[] = "battery-fix";
+constexpr float kTunedVolts = 7.6f; // Of the battery when the gains were tuned
 constexpr float kLineLength = 1.0f, kSquareSide = 0.5f, kFigure8Size = 1.0f; // [m]
 
 // The board and the balancing library don't know each other. Here one's reading becomes the other's sample.
@@ -20,13 +23,28 @@ balancio::estimation::ImuSample toSample(const Imu::Reading &reading) {
 }
 } // namespace
 
+void Runner::begin() {
+  measuresBattery_ = board_.battery.isMeasured();
+  if (measuresBattery_) {
+    volts_ = board_.battery.volts();
+    board_.settings.load(kBatteryKey, correctsBattery_);
+  }
+}
+
 void Runner::read(uint32_t now) {
+  if (board_.powerButton.update(board_.powerButtonDown(), now) == Button::Event::kHeld) {
+    disable(); // Also saves the run
+    board_.powerOff();
+  }
   Imu::Reading reading;
   hasNewSample_ = board_.imu.read(reading);
   if (hasNewSample_) {
     sample_ = toSample(reading);
     hasSample_ = true;
     sampleMs_ = now;
+    if (measuresBattery_) {
+      volts_ += 0.01f * (board_.battery.volts() - volts_); // Over a second: it dips when the motors pull hard
+    }
   }
   handleButton(now);
   if (!imuIsFresh(now)) {
@@ -36,6 +54,20 @@ void Runner::read(uint32_t now) {
 
 bool Runner::imuIsFresh(uint32_t now) const {
   return board_.imu.ready() && hasSample_ && now - sampleMs_ <= kImuTimeoutMs;
+}
+
+float Runner::batteryScale() const {
+  // Two lithium cells have 6 to 8.4 V. Anything else is a bad reading, or USB without a battery.
+  return correctsBattery_ ? kTunedVolts / std::max(6.0f, std::min(volts_, 8.6f)) : 1;
+}
+
+bool Runner::correctBattery(bool on) {
+  if (enabled_ || !measuresBattery_) {
+    return false;
+  }
+  correctsBattery_ = on;
+  board_.settings.save(kBatteryKey, on);
+  return true;
 }
 
 void Runner::handleButton(uint32_t now) {
@@ -95,12 +127,14 @@ void Runner::update(uint32_t now) {
   }
   command_ = balancer_.step();
   slowestStep_ = std::max<uint32_t>(slowestStep_, micros() - began);
-  board_.motors.drive(command_.left, command_.right, now);
+  const float scale = batteryScale();
+  board_.motors.drive(command_.left * scale, command_.right * scale, now);
   const auto &raw = board_.imu.raw();
   board_.runLog.add({{raw.gyro[0], raw.gyro[1]},
                      {raw.accel[1], raw.accel[2]},
-                     {static_cast<int16_t>(board_.motors.leftOutput().pwm),
-                      static_cast<int16_t>(board_.motors.rightOutput().pwm)}});
+                     // As if at the tuned voltage, like the models that are fitted to these runs
+                     {static_cast<int16_t>(std::lround(board_.motors.leftOutput().pwm / scale)),
+                      static_cast<int16_t>(std::lround(board_.motors.rightOutput().pwm / scale))}});
 }
 
 void Runner::start(uint32_t now) {

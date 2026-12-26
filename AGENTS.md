@@ -53,6 +53,7 @@ The main firmware prints the DMP lean from upright in radians and degrees while 
 
 ## Control and BLE
 
+- Board rev 1.1 and later have a soft-latch power switch. `Board::begin()` tells them by the battery reading, about 0.6 V on rev 1.0, and holds GPIO25 high to stay on. A long press on GPIO39 stops the motors, saves the run and switches off. `V` over serial toggles the battery correction, which the runner applies between the balancer and the motors; the balancer, the command history and the run log keep the duty as if at 7.6 V. Not yet tested on a real rev 1.2.
 - The button on GPIO0 toggles motor control while the firmware is running: a press stops the motors at once, and starts them on release. Holding it for a second starts an MPC run of the square; unplugging USB restarts the robot, so nothing set over serial survives it. The firmware boots with the motors disabled.
 - The `Balancio` GATT service keeps the legacy motion characteristic with two little-endian floats (`<ff`, pitch offset and turn command) and the legacy `F1` and `F0` fall notifications.
 - The pitch tuner uses a separate characteristic with UUID `12345678-1234-1234-1234-1234567890ac`. Requests have an ASCII opcode and one-byte request ID. `G` also carries three `float32` gains. `R` reads state, `B` begins tuning, `H` keeps a session alive, `E` starts the bounded pitch pulse, `K` applies gains until reset, `S` saves them, and `X` aborts. `H` has no application-level reply.

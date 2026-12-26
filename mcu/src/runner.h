@@ -23,7 +23,10 @@ public:
   Runner(Board &board, balancio::Balancer &balancer, balancio::control::Controller &demo)
       : board_(board), balancer_(balancer), demo_(demo) {}
 
-  /// Reads the IMU and the button.
+  /// Loads the saved choice of correctBattery(). Call it after Board::begin().
+  void begin();
+
+  /// Reads the IMU, the battery and the buttons. A long press of the power button switches the board off.
   /// @param now  millis(), the same in the whole loop
   void read(uint32_t now);
 
@@ -53,6 +56,13 @@ public:
   /// Changes the route of the next runs to the next one of the list.
   Route nextRoute();
 
+  /// Scales the commands so that the motors act as if the battery had the voltage that the gains were tuned
+  /// for. Off at first. The choice is saved on the ESP32.
+  /// @return false, and nothing changes, if the motors are enabled or this board can't measure its battery
+  bool correctBattery(bool on);
+  bool correctsBattery() const { return correctsBattery_; }
+  float volts() const { return volts_; } ///< Of the battery, over the last second. 0 if it isn't measured.
+
   /// Call it after something that blocked the loop: old samples and button presses don't count.
   void resynchronize();
 
@@ -60,6 +70,7 @@ private:
   static constexpr float kFallenLean = 0.6f; // [rad]
 
   void handleButton(uint32_t now);
+  float batteryScale() const;
   void start(uint32_t now);
   void startRoute();
   void stop();
@@ -71,6 +82,10 @@ private:
   balancio::estimation::ImuSample sample_{};
   bool hasNewSample_ = false, hasSample_ = false;
   uint32_t sampleMs_ = 0;
+
+  bool measuresBattery_ = false;
+  float volts_ = 0;
+  bool correctsBattery_ = false;
 
   bool enabled_ = false; // The operator wants the motors on
 

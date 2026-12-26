@@ -1,6 +1,8 @@
 #pragma once
 #include <Arduino.h>
 #include <array>
+#include <map>
+#include <string>
 
 #include "../../../lib/board/include/board/ui/button.h"
 
@@ -18,9 +20,10 @@ struct Imu {
 
 struct Board {
   // Set by the test
-  bool down = false;
+  bool down = false, powerDown = false;
   // Read by the test
   int saved = 0;
+  bool off = false;
 
   struct {
     bool on = false;
@@ -41,7 +44,17 @@ struct Board {
     void add(const Sample &) {}
     void save(float, float) { ++*saved; }
   } runLog{&saved};
-  Button button;
+  Button button, powerButton;
+  struct {
+    float now = 0.57f; // Rev 1.0, without a sensor
+    bool isMeasured() const { return now > 2; }
+    float volts() const { return now; }
+  } battery;
+  struct {
+    std::map<std::string, bool> values;
+    bool load(const char *key, bool &value) { return values.count(key) && (value = values[key], true); }
+    bool save(const char *key, bool value) { return values[key] = value, true; }
+  } settings;
   struct {
     struct Led {
       bool lit = false;
@@ -51,4 +64,6 @@ struct Board {
   } leds;
 
   bool buttonDown() const { return down; }
+  bool powerButtonDown() const { return powerDown; }
+  void powerOff() { off = true; }
 };
