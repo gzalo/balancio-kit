@@ -15,11 +15,11 @@ constexpr uint32_t kSaturatedMs = 350;
 } // namespace
 
 void Remote::begin() {
-  balancio::PidGains saved;
+  balancio::control::PidGains saved;
   if (board_.settings.load(kGainsKey, saved) && saved.valid()) {
     pid_.gains = saved;
   }
-  bleInit();
+  bleBegin();
 }
 
 void Remote::update(uint32_t now) {
@@ -27,15 +27,15 @@ void Remote::update(uint32_t now) {
   serve(now);
   if (session_.active) {
     const float half = now - session_.pulseStart < kPulseHalfMs ? kPulseLean : -kPulseLean;
-    pid_.command = {session_.pulsing ? half : 0, 0};
+    pid_.driveCommand = {session_.pulsing ? half : 0, 0};
   }
 }
 
 void Remote::report(uint32_t now) {
   if (runner_.enabled()) {
-    bleNotifyStatus(runner_.fallen());
+    bleNotifyStatus(runner_.hasFallen());
   }
-  if (runner_.newSample() && now - lastTelemetry_ >= 40) {
+  if (runner_.hasNewSample() && now - lastTelemetry_ >= 40) {
     lastTelemetry_ = now;
     const float pwm = (board_.motors.leftOutput().pwm + board_.motors.rightOutput().pwm) / 2.0f;
     bleTuneTelemetry(flags(now), leanError(), pwm, runner_.sampleMs());
@@ -43,14 +43,14 @@ void Remote::report(uint32_t now) {
 }
 
 void Remote::clearCommand() {
-  pid_.command = {0, 0};
+  pid_.driveCommand = {0, 0};
   bleClearMotion();
 }
 
 uint8_t Remote::flags(uint32_t now) const {
   uint8_t flags = 0;
   if (runner_.enabled()) flags |= tuneEnabled;
-  if (runner_.imuFresh(now)) flags |= tuneImuReady;
+  if (runner_.imuIsFresh(now)) flags |= tuneImuReady;
   if (session_.active) flags |= tuneActive;
   if (session_.pulsing) flags |= tunePulse;
   return flags;
@@ -73,7 +73,7 @@ void Remote::checkSession(uint32_t now) {
   if (!session_.active) {
     return;
   }
-  if (!runner_.enabled() || !runner_.imuFresh(now) || std::abs(leanError()) > kStopLimit || !bleConnected() ||
+  if (!runner_.enabled() || !runner_.imuIsFresh(now) || std::abs(leanError()) > kStopLimit || !bleConnected() ||
       session_.connection != bleConnection() || now - session_.heartbeat >= kTimeoutMs) {
     abortSession("PID tuning stopped. Previous gains restored and motors disabled.", now);
     return;
@@ -81,7 +81,7 @@ void Remote::checkSession(uint32_t now) {
   if (session_.pulsing && now - session_.pulseStart >= 2 * kPulseHalfMs) {
     session_.pulsing = false;
   }
-  if (std::abs(runner_.duty().left + runner_.duty().right) / 2 < kSaturated) {
+  if (std::abs(runner_.command().left + runner_.command().right) / 2 < kSaturated) {
     session_.saturatedSince = 0;
   } else if (session_.saturatedSince == 0) {
     session_.saturatedSince = now;
@@ -93,7 +93,7 @@ void Remote::checkSession(uint32_t now) {
 void Remote::serve(uint32_t now) {
   if (lastConnection_ != bleConnection()) {
     lastConnection_ = bleConnection();
-    pid_.command = {0, 0};
+    pid_.driveCommand = {0, 0};
   }
 
   TuneCommand command;
@@ -111,7 +111,7 @@ void Remote::serve(uint32_t now) {
     }
   }
   if (!session_.active && bleConnected()) {
-    bleReadMotion(pid_.command);
+    bleReadMotion(pid_.driveCommand);
   }
 }
 
@@ -121,7 +121,7 @@ TuneResult Remote::handle(const TuneCommand &command, uint32_t now) {
     return TuneResult::ok;
   }
   if (command.opcode == 'B') {
-    if (&balancer_.controller() != &pid_ || session_.active || !runner_.enabled() || !runner_.imuFresh(now) || !upright) {
+    if (&balancer_.controller() != &pid_ || session_.active || !runner_.enabled() || !runner_.imuIsFresh(now) || !upright) {
       return TuneResult::notReady;
     }
     session_.active = true;
@@ -161,7 +161,7 @@ TuneResult Remote::handle(const TuneCommand &command, uint32_t now) {
       if (!upright) {
         return TuneResult::notReady;
       }
-      const balancio::PidGains previous = session_.previous;
+      const balancio::control::PidGains previous = session_.previous;
       endSession(); // Flash writes run with motor outputs stopped.
       if (command.opcode == 'S' && !board_.settings.save(kGainsKey, pid_.gains)) {
         pid_.gains = previous;

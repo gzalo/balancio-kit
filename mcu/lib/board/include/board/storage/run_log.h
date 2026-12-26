@@ -4,28 +4,39 @@
 #include <cstdint>
 #include <esp_partition.h>
 
-// Records balancing runs without a cable: samples go to RAM, then to the unused "spiffs" flash
-// partition once the motors are off. Each run takes one slot; a full log stops recording.
+/// Records runs, so that they can be studied later without a cable during the run.
+///
+/// start(), then add() on every sample, then save() once the motors are off. tools/read_runs.py reads the
+/// saved runs. Each takes one slot of the unused "spiffs" partition of the flash; when all are taken it
+/// stops recording. Runs longer than 65 s keep the first 65.
 class RunLog {
 public:
+  /// As the board measures it, in its own sides and signs. The format is fixed: runs already saved use it.
   struct Sample {
-    int16_t gyro[2];  // axle, vertical; +-2000 deg/s
-    int16_t accel[2]; // up, forward; +-2 g
-    int16_t pwm[2];   // firmware left, right
+    int16_t gyro[2];  ///< About the axle and the vertical axis; 16.4 is 1 deg/s
+    int16_t accel[2]; ///< Up and forward; 16384 is 1 g
+    int16_t pwm[2];   ///< Of the board's left and right motor
   };
 
-  void init();
+  void begin();
+
+  /// Whether there is room for another run.
   bool ready() const { return buffer_ != nullptr && next_ < slots_; }
 
   void start() {
     count_ = 0;
     driveAt_ = -1;
   }
-  void markDrive() { driveAt_ = count_; }
   void add(const Sample &sample);
 
-  // Blocks for a second or two: call it with the motors off.
+  /// Notes that the robot starts to drive now.
+  void markDrive() { driveAt_ = count_; }
+
+  /// Writes the run to the flash, with the distance [m] and heading [rad] that were estimated. Takes a second
+  /// or two, and nothing else runs meanwhile. Skips runs shorter than a second.
   void save(float travelled, float heading);
+
+  /// Sends all the saved runs over serial.
   void dump();
 
 private:

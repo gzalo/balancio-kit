@@ -2,8 +2,10 @@
 
 #include <board/board.h>
 
-// Temporary: motor identification with the wheels off the ground. At each duty it sends battery
-// voltage and 1 s of raw accelerometer samples; motor speed is the vibration frequency.
-// countTurns: 20 s of the left motor at one slow duty, to count wheel turns by eye.
-// Blocks. The motors must be disabled.
+/// Spins the wheels to measure the motors. Temporary. Keep the wheels off the ground.
+///
+/// At each of several duties it sends the battery voltage and a second of raw accelerometer samples over
+/// serial: the vibration tells the motor's speed. Nothing else runs meanwhile. The button stops it.
+/// Call Runner::resynchronize() afterwards.
+/// @param countTurns  Turn only the board's left motor, 20 s at one slow duty, to count its turns by eye
 void runMotorTest(Board &board, bool countTurns);

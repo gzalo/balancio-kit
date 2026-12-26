@@ -1,10 +1,10 @@
-// Balances every robot of a file with the firmware's own controllers and estimators (balancio/plugins.h).
+// Balances every robot of a file with the firmware's own controllers and estimators (mcu/src/plugins/app_plugins.h).
 //
 //   make simulate
 //   build/simulate tools/robots.txt all [seconds] [shove in rad/s, every 4 s]     compares the controllers
 //   build/simulate tools/robots.txt <controller>[/<estimator>] [seconds] [shove]  every robot
 //   build/simulate tools/robots.txt <controller>[/<estimator>] square [side in m] [prefix of files for the paths]
-#include <balancio/plugins.h>
+#include "plugins/app_plugins.h"
 
 #include "robot.h"
 
@@ -39,10 +39,10 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
   constexpr double kSample = 0.01, kStep = kSample / 20;
   std::mt19937 random(1);
   std::normal_distribution<double> noise;
-  balancio::Plugins plugins;
+  AppPlugins plugins;
   balancio::Balancer &balancer = plugins.balancer;
   select(balancer, setup);
-  const double delay = p.delay + balancer.rules().computeTime;
+  const double delay = p.delay + balancer.traits().computeTime;
   Body body;
   body.lean = p.balanceLean + 0.05; // Starting balanced would hide the rocking.
   Gear gears[2];
@@ -68,14 +68,15 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
     imu.accelUp = up + 0.01 * noise(random);
     imu.accelForward = forward + 0.01 * noise(random);
     imu.dmpLean = body.lean; // shortcut: exact, model its overshoot in motion before trusting "dmp" here.
-    balancer.sense(imu, false);
+    balancer.sense(imu);
     if (i == 0) balancer.start();
     if (shove != 0 && i % 400 == 399) body.rate += i % 800 == 399 ? shove : -shove;
     if (square && i == 500) {
       const auto &route = balancer.path();
-      balancer.path().square(side);
+      auto lap = balancer.path().square(side);
+      lap.drive();
       double wx = 0, wy = 0, wh = 0;
-      for (double s = 0; s < route.lap(); s += 0.002) {
+      for (double s = 0; s < lap.length(); s += 0.002) {
         wanted.push_back({wx, wy});
         wh += 0.002 * route.curvature(s + 0.001);
         wx += 0.002 * std::cos(wh);
@@ -89,7 +90,7 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
     const Body before = body;
     for (size_t e = 0; e < errors.size(); ++e) {
       const auto &estimator = *balancer.estimators()[e];
-      estimates[e] = {estimator.state().lean * 57.3, estimator.state().speed * estimator.distanceScale()};
+      estimates[e] = {estimator.state().leanFromBalance * 57.3, estimator.state().speed * estimator.distanceScale()};
     }
     push = 0.97 * push + 1e-4 * noise(random);
     for (int j = 0; j < 20; ++j) {
@@ -108,7 +109,7 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
     }
     forwardAccel = (body.speed - before.speed) / kSample;
     rateAccel = (body.rate - before.rate) / kSample;
-    if (!(std::fabs(body.lean) < balancer.rules().fallTilt)) {
+    if (!(std::fabs(body.lean) < balancer.traits().maxLean)) {
       result.fell = true;
       if (square) square->fell = true;
       return result;
@@ -118,7 +119,7 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
       const double ax = c * dx + s * dy, ay = c * dy - s * dx;
       double away = 1e9;
       for (const auto &w : wanted) away = std::min(away, std::hypot(ax - w.first, ay - w.second));
-      square->yaw += std::pow((balancer.state().heading - balancer.path().heading()) * 57.3, 2);
+      square->yaw += std::pow((balancer.state().heading - balancer.path().targetHeading()) * 57.3, 2);
       square->worst = std::max(square->worst, away);
       square->mean += away;
       left = std::min(left, ax), right = std::max(right, ax), bottom = std::min(bottom, ay), top = std::max(top, ay);
@@ -126,7 +127,7 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
       driven += kSample * body.speed;
       estimated += kSample * balancer.state().speed;
       if (out && i % 10 == 0) std::fprintf(out, "%.4f %.4f %.4f\n", ax, ay, heading - heading0);
-      if (!balancer.path().moving()) {
+      if (!balancer.path().isMoving()) {
         square->mean /= samples;
         square->yaw = std::sqrt(square->yaw / samples);
         square->finish = std::hypot(ax, ay);
@@ -186,14 +187,14 @@ void summarize(const balancio::Balancer &balancer, const std::vector<RobotParams
   std::puts("");
   for (size_t e = 0; e < sum.errors.size() && stood > 0; ++e) {
     std::printf("  %s is off by %.2f deg", balancer.estimators()[e]->name(), sum.errors[e].first / stood);
-    if (balancer.estimators()[e]->hasSpeed()) std::printf(" and %.3f m/s", sum.errors[e].second / stood);
+    if (balancer.estimators()[e]->estimatesSpeed()) std::printf(" and %.3f m/s", sum.errors[e].second / stood);
     std::puts("");
   }
 }
 
 int main(int argc, char **argv) {
   const std::string kind = argc > 2 ? argv[2] : "";
-  balancio::Plugins plugins;
+  AppPlugins plugins;
   if (kind != "all" && !select(plugins.balancer, kind)) {
     std::fprintf(stderr, "Usage: %s robots.txt all|<controller>[/<estimator>] [seconds] [shove]\nControllers:", argv[0]);
     for (const auto &setup : plugins.balancer.setups()) std::fprintf(stderr, " %s", setup.controller->name());
@@ -203,7 +204,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   if (argc > 3 && std::string(argv[3]) == "square") {
-    if (kind == "all" || !plugins.balancer.rules().followsPath) {
+    if (kind == "all" || !plugins.balancer.traits().followsPath) {
       std::fprintf(stderr, "The square needs one controller, and one that follows a path.\n");
       return 1;
     }

@@ -3,57 +3,84 @@
 #include <balancio/balancer.h>
 #include <board/board.h>
 
-// Runs the balancer on the board: when the motors start and stop, and what a run does.
-//
-// A press of the button stops the motors at once, or starts them on release. Held for a second, until the
-// green LED lights, it starts an MPC run of the square instead, with no need for a serial cable.
+/// Decides when the motors run, and what a run does.
+///
+/// The button:
+/// - A press while running stops the motors at once.
+/// - A press while stopped starts them on release.
+/// - Held for a second while stopped, until the green LED lights, it starts a run of the square on release:
+///   a demo without a serial cable. The next press is a normal start again.
+///
+/// The motors also stop if the robot falls or the IMU goes silent.
+///
+/// On every loop call read(), then whatever may want to stop the motors, then update().
 class Runner {
 public:
-  // Done once, 8 s after starting, by controllers that follow a path.
+  /// What the robot does 8 s after it starts, if its controller follows a path.
   enum class Route { kStand, kLine, kSquare };
 
-  Runner(Board &board, balancio::Balancer &balancer) : board_(board), balancer_(balancer) {}
+  /// @param demo  The controller that a hold of the button starts
+  Runner(Board &board, balancio::Balancer &balancer, balancio::control::Controller &demo)
+      : board_(board), balancer_(balancer), demo_(demo) {}
 
-  // Each loop, in this order; what may stop the motors goes in between.
-  void read(uint32_t now); // IMU and button
+  /// Reads the IMU and the button.
+  /// @param now  millis(), the same in the whole loop
+  void read(uint32_t now);
+
+  /// Starts, drives or stops the motors.
   void update(uint32_t now);
 
-  bool enabled() const { return enabled_; }
+  /// Stops the motors now. Only the button starts them again.
   void disable();
-  bool imuFresh(uint32_t now) const;
-  bool newSample() const { return newSample_; } // In this loop
-  bool fallen() const { return hasSample_ && std::abs(sample_.dmpLean) > kFallen; }
-  const balancio::ImuSample &sample() const { return sample_; }
-  uint32_t sampleMs() const { return sampleMs_; }
-  const balancio::WheelDuty &duty() const { return duty_; }
 
-  // With the motors disabled. An estimator of nullptr is the controller's usual one.
-  bool select(const char *controller, const char *estimator = nullptr);
+  /// Whether the operator wants the motors on. They may still be off, if the PID waits for the robot to be
+  /// lifted up.
+  bool enabled() const { return enabled_; }
+
+  /// Whether the robot lies on the floor.
+  bool hasFallen() const { return hasSample_ && std::abs(sample_.dmpLean) > kFallenLean; }
+
+  const balancio::ImuSample &sample() const { return sample_; } ///< The last one
+  uint32_t sampleMs() const { return sampleMs_; }               ///< When it came
+  bool hasNewSample() const { return hasNewSample_; }           ///< It came in this loop
+  bool imuIsFresh(uint32_t now) const;                          ///< It is recent enough to balance with
+  const balancio::MotorCommand &command() const { return command_; } ///< The last one, 0 if stopped
+
+  /// Chooses a controller and estimator, like Balancer::use(), and prints how long a step takes.
+  /// @return false, and nothing changes, if the motors are enabled or the choice isn't possible
+  bool use(balancio::control::Controller &controller, balancio::state::Estimator &estimator);
+
+  /// Changes the route of the next runs to the next one of the list.
   Route nextRoute();
-  // After blocking the loop: the IMU's queue overflowed and the button may have moved.
-  void resume();
+
+  /// Call it after something that blocked the loop: old samples and button presses don't count.
+  void resynchronize();
 
 private:
-  static constexpr float kFallen = 0.6f; // [rad]
+  static constexpr float kFallenLean = 0.6f; // [rad]
 
   void handleButton(uint32_t now);
   void start(uint32_t now);
+  void startRoute();
   void stop();
 
   Board &board_;
   balancio::Balancer &balancer_;
+  balancio::control::Controller &demo_;
 
   balancio::ImuSample sample_{};
-  bool newSample_ = false, hasSample_ = false;
+  bool hasNewSample_ = false, hasSample_ = false;
   uint32_t sampleMs_ = 0;
 
   bool enabled_ = false; // The operator wants the motors on
-  bool running_ = false; // They are
-  bool starting_ = false, held_ = false, chosenByHold_ = false; // Button
+
+  bool startOnRelease_ = false;  // The button went down while stopped
+  bool heldLongEnough_ = false;  // And it has been a second
+  bool chosenByHold_ = false;    // The controller and route in use were chosen by holding the button
 
   Route route_ = Route::kStand;
   bool routeStarted_ = false;
   uint32_t startedAt_ = 0;
   uint32_t slowestStep_ = 0; // In this run [us]
-  balancio::WheelDuty duty_{0, 0};
+  balancio::MotorCommand command_{0, 0};
 };

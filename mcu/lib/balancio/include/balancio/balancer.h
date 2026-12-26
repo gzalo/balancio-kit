@@ -1,61 +1,119 @@
 #pragma once
 
-#include <utility>
-#include <vector>
+#include <balancio/control/controller.h>
+#include <balancio/state/estimator.h>
+#include <balancio/path_tracker.h>
 
-#include "controller.h"
-#include "estimator.h"
-#include "path.h"
+#include <vector>
 
 namespace balancio {
 
-// Balances with one controller and one estimator out of those it is given:
-//
-//   every sample: sense(), and during a run step()
-//   before a run: select(), start()
-//
-// All the estimators run all the time, so the others can be compared with the one in use.
+/// Balances the robot with one controller and one estimator out of those it is given. This is the library's
+/// main class. It has no hardware: give it IMU samples and it returns motor commands.
+///
+/// @code
+///   balancio::Plugins plugins;              // Every controller and estimator, from plugins.h
+///   auto &balancer = plugins.balancer;
+///   balancer.use(plugins.mpc);
+///
+///   // Every 10 ms:
+///   balancer.sense(sample);
+///   if (startPressed && balancer.canStart()) balancer.start();
+///   if (balancer.hasFallen()) balancer.stop();
+///   if (balancer.isRunning()) {
+///     board.motors.drive(balancer.step(), millis());
+///   } else {
+///     board.motors.stop();
+///   }
+///
+///   // At any time in a run:
+///   balancer.path().straight(1.0f).drive();
+/// @endcode
+///
+/// All the estimators run all the time. Only the chosen one feeds the controller, but the others can be
+/// compared with it on the same run.
 class Balancer {
 public:
+  /// A controller, and the estimator it works best with.
   struct Setup {
-    Controller *controller;
-    Estimator *estimator; // Its usual one
+    control::Controller *controller;
+    state::Estimator *estimator;
   };
 
-  // The first setup is the default.
-  Balancer(std::vector<Setup> setups, std::vector<Estimator *> estimators)
-      : setups_(std::move(setups)), estimators_(std::move(estimators)), used_(setups_[0]) {}
+  /// @name Adding. The library's own controllers and estimators use this too, see plugins.h.
+  /// @{
 
-  // By name; with the controller's usual estimator unless told otherwise. False, and no change, if there is
-  // no such name or the estimator doesn't give what the controller needs. Not during a run.
+  /// Makes a controller available, with the estimator it works best with. The first one added is the
+  /// default, and there must be one before anything else is called. Both must outlive the balancer.
+  /// @return false, and nothing changes, if another one has the same name, or if the controller follows a path
+  ///         but the estimator doesn't estimate the speed
+  bool add(control::Controller &controller, state::Estimator &estimator);
+
+  /// Makes an estimator available that isn't the best one for any controller, to compare it or to use it with
+  /// use(). It must outlive the balancer.
+  /// @return false, and nothing changes, if a different one has the same name
+  bool add(state::Estimator &estimator);
+  /// @}
+
+  /// @name Choosing. Not during a run.
+  /// @{
+
+  /// Chooses a controller, with the estimator of its setup.
+  /// @return false, and nothing changes, if it isn't in a setup
+  bool use(control::Controller &controller);
+
+  /// Chooses a controller with another estimator, one of estimators().
+  /// @return false, and nothing changes, if the controller follows a path but the estimator doesn't estimate
+  ///         the speed
+  bool use(control::Controller &controller, state::Estimator &estimator);
+
+  /// The same by name, for names that a user types. In code, prefer use(): it can't be misspelled.
+  /// @return false, and nothing changes, also if a name is unknown
   bool select(const char *controller, const char *estimator = nullptr);
 
   const std::vector<Setup> &setups() const { return setups_; }
-  const std::vector<Estimator *> &estimators() const { return estimators_; }
-  const Controller &controller() const { return *used_.controller; }
-  const Estimator &estimator() const { return *used_.estimator; }
-  const RobotState &state() const { return used_.estimator->state(); }
-  const Rules &rules() const { return used_.controller->rules(); }
-  Path &path() { return path_; }
+  const std::vector<state::Estimator *> &estimators() const { return estimators_; }
+  control::Controller &controller() const { return *active_.controller; } ///< The chosen one
+  state::Estimator &estimator() const { return *active_.estimator; }      ///< The chosen one
+  const control::Traits &traits() const { return active_.controller->traits(); }
+  /// @}
 
-  // Every IMU sample. resting: the motors are off.
-  void sense(const ImuSample &sample, bool resting);
+  /// @name Running
+  /// @{
 
-  // Whether it may start, or go on if it is running.
-  bool upright(bool running) const;
+  /// Takes an IMU sample. Call it on every one, also between runs, before anything else. Between runs the
+  /// motors must be off: that is when the estimators learn the bias of the gyro.
+  void sense(const ImuSample &sample);
 
-  // After sense(), on the sample that starts a run.
+  /// Whether the robot is upright enough to start.
+  bool canStart() const;
+
+  /// Whether it leans too far to recover. The balancer doesn't stop by itself: call stop(), and stop the
+  /// motors.
+  bool hasFallen() const;
+
+  /// Starts a run at the last sample.
   void start();
 
-  // After sense(), on every sample of a run.
-  WheelDuty step();
+  /// Ends the run. The motors must stop too.
+  void stop() { running_ = false; }
+
+  bool isRunning() const { return running_; }
+
+  /// Call it once on every sample of a run, including the first, and send the result to the motors.
+  MotorCommand step();
+
+  const RobotState &state() const { return active_.estimator->state(); } ///< From the chosen estimator
+  PathTracker &path() { return path_; }                                  ///< To tell the robot where to go
+  /// @}
 
 private:
   std::vector<Setup> setups_;
-  std::vector<Estimator *> estimators_;
-  Setup used_;
-  Path path_;
-  DutyHistory sent_{};
+  std::vector<state::Estimator *> estimators_;
+  Setup active_{nullptr, nullptr};
+  PathTracker path_;
+  CommandHistory history_{};
+  bool running_ = false;
 };
 
 } // namespace balancio

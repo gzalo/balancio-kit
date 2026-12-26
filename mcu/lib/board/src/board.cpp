@@ -2,21 +2,25 @@
 
 #include <Arduino.h>
 
+#include "timer.h"
+
 namespace {
 constexpr char kOffsetsKey[] = "imu-offsets";
 }
 
 void Board::begin() {
   pinMode(pins::kButton, INPUT_PULLUP);
-  motors.init();
+  motors.begin();
   leds.begin();
   button.reset(buttonDown(), millis());
   settings.begin();
   settings.load(kOffsetsKey, offsets_);
-  imuReady_ = imu.setup(offsets_);
-  runLog.init();
-  timerInit();
+  imu.begin(offsets_);
+  runLog.begin();
+  startControlTimer();
 }
+
+bool Board::tick() { return takeControlTick(); }
 
 void Board::calibrateImu() {
   ImuOffsets candidate;
@@ -27,7 +31,7 @@ void Board::calibrateImu() {
                        : "IMU offsets are active until reset. Flash storage write failed.");
   } else {
     restartImu();
-    if (imuReady_) {
+    if (imu.ready()) {
       Serial.println("Previous IMU offsets restored.");
     }
   }

@@ -79,7 +79,7 @@ void notifyTune(uint8_t *packet, size_t size) {
 }
 } // namespace
 
-void bleInit() {
+void bleBegin() {
   motionQueue = xQueueCreate(1, sizeof(Motion));
   tuneQueue = xQueueCreate(8, sizeof(TuneCommand));
   if (!motionQueue || !tuneQueue) {
@@ -145,7 +145,7 @@ void bleNotifyStatus(bool fallen) {
 }
 
 void bleTuneReply(const TuneCommand &command, TuneResult result, uint8_t flags,
-                  const balancio::PidGains &gains) {
+                  const balancio::control::PidGains &gains) {
   if (command.connection != connection) {
     return;
   }

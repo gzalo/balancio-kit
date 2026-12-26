@@ -34,7 +34,7 @@ void Motors::Wheel::init() {
   ledcAttachPin(reversePin, reverseChannel);
 }
 
-void Motors::init() {
+void Motors::begin() {
   pinMode(pins::kMotorEnable, OUTPUT);
   left_.init();
   right_.init();
@@ -106,8 +106,10 @@ void Motors::Wheel::refresh(uint32_t now, int assist) {
   apply(requested + assistDirection * extra);
 }
 
-void Motors::drive(const balancio::WheelDuty &duty, uint32_t now) {
-  drivePwm(-static_cast<int>(std::lround(duty.right * kMaxPwm)), -static_cast<int>(std::lround(duty.left * kMaxPwm)), now);
+void Motors::drive(const balancio::MotorCommand &command, uint32_t now) {
+  const int leftWheel = static_cast<int>(std::lround(command.left * kMaxPwm));
+  const int rightWheel = static_cast<int>(std::lround(command.right * kMaxPwm));
+  drivePwm(-rightWheel, -leftWheel, now);
 }
 
 void Motors::drivePwm(int leftPwm, int rightPwm, uint32_t now) {

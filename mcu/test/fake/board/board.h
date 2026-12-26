@@ -5,8 +5,6 @@
 
 #include "../../../lib/board/include/board/ui/button.h"
 
-enum class Led { kRed, kGreen, kBlue };
-
 struct Board {
   // Set by the test
   bool down = false, imuWorks = true;
@@ -16,18 +14,21 @@ struct Board {
 
   struct {
     bool on = false;
-    balancio::WheelDuty duty{0, 0};
+    balancio::MotorCommand duty{0, 0};
     struct Output { int pwm; };
-    void drive(const balancio::WheelDuty &d, uint32_t) { on = true, duty = d; }
+    void drive(const balancio::MotorCommand &d, uint32_t) { on = true, duty = d; }
     void refresh(uint32_t) {}
     void stop() { on = false; }
     Output leftOutput() const { return {0}; }
     Output rightOutput() const { return {0}; }
   } motors;
-  struct {
+  struct FakeImu {
+    const Board &board;
+    bool ready() const { return true; }
+    bool read(balancio::ImuSample &s) { return board.imuWorks && (s = board.sample, true); }
     struct Raw { std::array<int16_t, 3> gyro, accel; } r{};
     const Raw &raw() const { return r; }
-  } imu;
+  } imu{*this, {}};
   struct Log {
     struct Sample { int16_t gyro[2], accel[2], pwm[2]; };
     int *saved;
@@ -38,11 +39,12 @@ struct Board {
   } runLog{&saved};
   Button button;
   struct {
-    bool green = false;
-    void set(Led led, bool on) { if (led == Led::kGreen) green = on; }
+    struct Led {
+      bool lit = false;
+      void on() { lit = true; }
+      void off() { lit = false; }
+    } green, blue;
   } leds;
 
-  bool readImu(balancio::ImuSample &s) { return imuWorks && (s = sample, true); }
-  bool imuReady() const { return true; }
   bool buttonDown() const { return down; }
 };

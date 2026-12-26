@@ -1,4 +1,4 @@
-#include <balancio/controllers/mpc/solver.h>
+#include <balancio/control/mpc/solver.h>
 
 #include <algorithm>
 #include <cmath>
@@ -9,19 +9,20 @@ extern "C" {
 #include "model.h"
 }
 
-namespace balancio {
+namespace balancio::control {
 
 namespace {
-constexpr float kMaxTheta = 0.6f, kThetaPenalty = 1e4f;
+constexpr float kMaxLean = 0.6f;      // [rad]
+constexpr float kLeanPenalty = 1e4f; // On what goes beyond it
 } // namespace
 
 void MpcSolver::reset() { std::memset(u_, 0, sizeof(u_)); }
 
-const float *MpcSolver::solve(const float x0[NX], const float ref[N + 1][NX], const float previous[NU],
-                              float cruise, int iterations) {
+const float *MpcSolver::solve(const float x0[NX], const float ref[N + 1][NX], const float previous[NU], float cruise,
+                              int iterations) {
   std::memcpy(z_[0], x0, sizeof(float) * NX);
   std::memcpy(z_[0] + NX, previous, sizeof(float) * NU);
-  for (int k = 0; k < N; ++k) step(k, z_[k], u_[k], z_[k + 1]);
+  for (int k = 0; k < N; ++k) step(z_[k], u_[k], z_[k + 1]);
   for (int i = 0; i < iterations; ++i) {
     backward(ref, cruise);
     forward();
@@ -32,20 +33,22 @@ const float *MpcSolver::solve(const float x0[NX], const float ref[N + 1][NX], co
 
 void MpcSolver::shift() { std::memmove(u_[0], u_[1], sizeof(float) * NU * (N - 1)); }
 
-void MpcSolver::simulate(const float *x, const float *u, float h, float *next) {
-  const float *arg[mpc_step_SZ_ARG] = {x, u, &h};
+void MpcSolver::simulate(const float x[NX], const float u[NU], float duration, float next[NX]) {
+  const float *arg[mpc_step_SZ_ARG] = {x, u, &duration};
   float *res[mpc_step_SZ_RES] = {next};
   int iw[mpc_step_SZ_IW + 1];
   float w[mpc_step_SZ_W + 1];
   mpc_step(arg, res, iw, w, 0);
 }
 
-void MpcSolver::step(int, const float *z, const float *u, float *next) {
+// One stage of the plan: the state moves on, and the duties become the previous ones.
+void MpcSolver::step(const float *z, const float *u, float *next) {
   simulate(z, u, mpc_weights::kStage, next);
   next[NX] = u[0];
   next[NX + 1] = u[1];
 }
 
+// From the last stage to the first, finds how to change the duties (d_) and how to react to the state (K_).
 void MpcSolver::backward(const float ref[N + 1][NX], float cruise) {
   using namespace mpc_weights;
   float V[NZ][NZ]{}, v[NZ]{}; // Cost to go: 1/2 dz' V dz + v' dz
@@ -86,10 +89,10 @@ void MpcSolver::backward(const float ref[N + 1][NX], float cruise) {
       H[i][i] += kQ[i];
       g[i] += kQ[i] * (z_[k][i] - ref[k][i]);
     }
-    const float over = std::fabs(z_[k][1]) - kMaxTheta;
+    const float over = std::fabs(z_[k][kLean]) - kMaxLean;
     if (k > 0 && over > 0) {
-      H[1][1] += kThetaPenalty;
-      g[1] += std::copysign(kThetaPenalty * over, z_[k][1]);
+      H[kLean][kLean] += kLeanPenalty;
+      g[kLean] += std::copysign(kLeanPenalty * over, z_[k][kLean]);
     }
     float Hup[NU], gp[NU]; // The rate cost couples u with the previous duty, diagonally.
     for (int a = 0; a < NU; ++a) {
@@ -127,6 +130,9 @@ void MpcSolver::backward(const float ref[N + 1][NX], float cruise) {
   }
 }
 
+// The change of a stage's duties that costs the least while they stay within -1 and 1:
+//   min 1/2 d' [a b; b c] d + [p q] d with -1 <= u + d <= 1
+// It tries the best one without limits, then the edges. free tells which duties aren't at a limit.
 void MpcSolver::solveBox(int k, float a, float b, float c, float p, float q, bool free[NU]) {
   const float lo[2] = {-1 - u_[k][0], -1 - u_[k][1]}, hi[2] = {1 - u_[k][0], 1 - u_[k][1]};
   const float det = a * c - b * b;
@@ -157,6 +163,7 @@ void MpcSolver::solveBox(int k, float a, float b, float c, float p, float q, boo
   d_[k][1] = d1;
 }
 
+// How the duties react to a change of the state. One at its limit doesn't.
 void MpcSolver::gains(int k, const float H[NX + NU][NX + NU], const float Hup[NU], const bool free[NU]) {
   const float a = H[NX][NX], b = H[NX][NX + 1], c = H[NX + 1][NX + 1];
   for (int j = 0; j < NZ; ++j) {
@@ -177,6 +184,7 @@ void MpcSolver::gains(int k, const float H[NX + NU][NX + NU], const float Hup[NU
   }
 }
 
+// Rolls the model forward with the new duties and gains. The result is the new plan.
 void MpcSolver::forward() {
   float z[NZ], next[NZ];
   std::memcpy(z, z_[0], sizeof(z));
@@ -189,10 +197,10 @@ void MpcSolver::forward() {
       u_[k][a] = std::max(-1.0f, std::min(u, 1.0f));
     }
     std::memcpy(z_[k], z, sizeof(z));
-    step(k, z, u_[k], next);
+    step(z, u_[k], next);
     std::memcpy(z, next, sizeof(z));
   }
   std::memcpy(z_[N], z, sizeof(z));
 }
 
-} // namespace balancio
+} // namespace balancio::control

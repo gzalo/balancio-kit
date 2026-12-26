@@ -244,6 +244,7 @@ bool verifyPose(const Vector &accelBias, const Sample &before) {
 } // namespace
 
 bool Imu::calibrate(ImuOffsets &offsets) {
+  ready_ = false;
   mpu_.setDMPEnabled(false);
   mpu_.setFullScaleAccelRange(MPU6050_ACCEL_FS_2);
   mpu_.setFullScaleGyroRange(MPU6050_GYRO_FS_250);

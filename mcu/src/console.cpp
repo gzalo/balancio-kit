@@ -25,7 +25,7 @@ void Console::update(uint32_t now) {
 }
 
 void Console::report(uint32_t now) {
-  if (!runner_.newSample()) {
+  if (!runner_.hasNewSample()) {
     return;
   }
   const auto left = board_.motors.leftOutput(), right = board_.motors.rightOutput();
@@ -42,7 +42,7 @@ void Console::report(uint32_t now) {
   }
   lastReport_ = now;
   const float lean = runner_.sample().dmpLean;
-  const float wanted = -(runner_.duty().left + runner_.duty().right) / 2 * 255;
+  const float wanted = -(runner_.command().left + runner_.command().right) / 2 * 255;
   Serial.printf("Lean: %.4f rad (%.2f deg), target %.4f, PWM req/L/R %.0f/%d/%d, flips L/R %lu/%lu, t=%lu\n", lean,
                 lean * RAD_TO_DEG, remote_.wantedLean(), wanted, left.pwm, right.pwm,
                 static_cast<unsigned long>(left.reversals), static_cast<unsigned long>(right.reversals),
@@ -85,7 +85,7 @@ void Console::handle(char key) {
     case 'C':
     case 'M':
     case 'N':
-      if (!board_.imuReady()) {
+      if (!board_.imu.ready()) {
         Serial.println("Check the IMU first.");
         break;
       }
@@ -95,7 +95,7 @@ void Console::handle(char key) {
         runMotorTest(board_, key == 'N');
       }
       remote_.clearCommand();
-      runner_.resume();
+      runner_.resynchronize();
       break;
     default:
       help();
@@ -107,7 +107,8 @@ void Console::selectController(size_t index) {
     help();
     return;
   }
-  runner_.select(balancer_.setups()[index].controller->name());
+  const auto &setup = balancer_.setups()[index];
+  runner_.use(*setup.controller, *setup.estimator);
 }
 
 void Console::nextEstimator() {
@@ -116,6 +117,6 @@ void Console::nextEstimator() {
   while (all[at] != &balancer_.estimator()) ++at;
   // It ends at the one in use, if no other suits the controller.
   for (size_t i = 1; i <= all.size(); ++i) {
-    if (runner_.select(balancer_.controller().name(), all[(at + i) % all.size()]->name())) return;
+    if (runner_.use(balancer_.controller(), *all[(at + i) % all.size()])) return;
   }
 }

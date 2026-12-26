@@ -18,7 +18,7 @@ The serial monitor shows the lean from upright in radians and degrees at about 1
 
 ## Controllers and estimators
 
-The balancing code is a library without hardware, `mcu/lib/balancio`. Controllers and state estimators are plugins: derive from `Controller` or `Estimator`, add a line to `plugins.h`, and it is in the serial menu and in the simulator, which compares them all on 20 robots fitted to real runs:
+The balancing code is a library without hardware, `mcu/lib/balancio`. Controllers and state estimators are plugins: [derive from `Controller` or `Estimator`](mcu/lib/balancio/README.md), add it in `mcu/src/plugins/app_plugins.h`, and it is in the serial menu and in the simulator, which compares them all on 20 robots fitted to real runs:
 
 ```sh
 make simulate

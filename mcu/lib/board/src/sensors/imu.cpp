@@ -5,7 +5,7 @@ namespace {
 constexpr float kUpright = 1.5707f; // DMP roll of the standing robot [rad]
 }
 
-bool Imu::setup(const ImuOffsets &offsets) {
+bool Imu::begin(const ImuOffsets &offsets) {
   Wire.begin(pins::kSda, pins::kScl, 400000);
   if (!mpu_.testConnection()) {
     Serial.println(F("MPU6050 connection failed."));
@@ -17,6 +17,7 @@ bool Imu::setup(const ImuOffsets &offsets) {
 }
 
 bool Imu::startDmp(const ImuOffsets &offsets) {
+  ready_ = false;
   const uint8_t status = mpu_.dmpInitialize();
   if (status != 0) {
     Serial.printf("MPU6050 DMP initialization failed (%u).\n", status);
@@ -28,10 +29,12 @@ bool Imu::startDmp(const ImuOffsets &offsets) {
     return false;
   }
   mpu_.setDMPEnabled(true);
+  ready_ = true;
   return true;
 }
 
 void Imu::startRaw() {
+  ready_ = false;
   mpu_.setDMPEnabled(false);
   mpu_.setDLPFMode(MPU6050_DLPF_BW_256); // Accelerometer: 260 Hz bandwidth, 1 kHz rate
 }
@@ -57,7 +60,7 @@ bool Imu::offsetsAreApplied(const ImuOffsets &expected) {
 
 bool Imu::read(balancio::ImuSample &sample) {
   uint8_t packet[64];
-  if (!mpu_.dmpGetCurrentFIFOPacket(packet)) {
+  if (!ready_ || !mpu_.dmpGetCurrentFIFOPacket(packet)) {
     return false;
   }
   Quaternion q;

@@ -2,11 +2,17 @@
 
 #include <cstdint>
 
-// Debounces the button and tells a hold from a press. It has no hardware of its own: give it the reading.
+/// Turns the readings of a button into events, without its bounces.
+///
+/// A press gives kPressed when it goes down and kReleased when it comes up, with kHeld in between if it
+/// lasts a second. It doesn't read the pin itself, so it can be tested on a computer.
 class Button {
 public:
   enum class Event { kNone, kPressed, kHeld, kReleased };
 
+  /// Call it on every loop.
+  /// @param down  The reading
+  /// @param now   millis()
   Event update(bool down, uint32_t now) {
     if (down != last_) {
       last_ = down;
@@ -24,7 +30,8 @@ public:
     return Event::kNone;
   }
 
-  // After blocking: whatever happened meanwhile isn't an event.
+  /// Starts again from this reading, without an event. Call it after something that blocked the loop: what
+  /// the button did meanwhile shouldn't count.
   void reset(bool down, uint32_t now) {
     stable_ = last_ = down;
     changedAt_ = now;

@@ -1,15 +1,15 @@
 #include <Arduino.h>
-#include <balancio/plugins.h>
 #include <board/board.h>
 
 #include "console.h"
+#include "plugins/app_plugins.h"
 #include "remote.h"
 #include "runner.h"
 
 namespace {
 Board board;
-balancio::Plugins plugins;
-Runner runner(board, plugins.balancer);
+AppPlugins plugins;
+Runner runner(board, plugins.balancer, plugins.mpc);
 Remote remote(board, plugins.balancer, plugins.pid, runner);
 Console console(board, plugins.balancer, runner, remote);
 } // namespace
@@ -23,16 +23,15 @@ void setup() {
 }
 
 void loop() {
-  if (!controlFlag) {
+  if (!board.tick()) {
     return;
   }
-  controlFlag = false;
 
   const uint32_t now = millis();
-  runner.read(now);
-  remote.update(now);
-  runner.update(now);
+  runner.read(now);   // IMU and button
+  remote.update(now); // Bluetooth, which may stop the motors
+  runner.update(now); // Balance
   remote.report(now);
-  board.leds.set(Led::kRed, runner.enabled() && runner.fallen());
+  board.leds.red.set(runner.enabled() && runner.hasFallen());
   console.update(now);
 }

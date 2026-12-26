@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+/// Which ESP32 pin goes where.
 namespace pins {
 constexpr uint8_t kMotorEnable = 23; // DRV8833 nSLEEP, shared by both motors
 constexpr uint8_t kIn1 = 22, kIn2 = 21, kIn3 = 19, kIn4 = 18;

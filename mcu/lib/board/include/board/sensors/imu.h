@@ -4,31 +4,44 @@
 #include <balancio/types.h>
 #include "MPU6050_6Axis_MotionApps612.h"
 
+/// What to add to the raw readings, in the MPU6050's own axes and units. Each chip needs its own.
 struct ImuOffsets {
   std::array<int16_t, 3> accel;
   std::array<int16_t, 3> gyro;
 };
-// Of the first board. Board 2: accelerometer (1279, 1353, 1361), gyroscope (-35, 76, 28).
+/// Of the first board. Board 2: accelerometer (1279, 1353, 1361), gyroscope (-35, 76, 28).
 constexpr ImuOffsets kDefaultImuOffsets{{1284, 1305, 1462}, {-27, 62, -2}};
 
+/// The MPU6050. Its motion processor (DMP) sends a packet every 10 ms with the angles it works out and the
+/// raw readings behind them.
 class Imu {
 public:
-  // The DMP packet as it comes, in the chip's axes: quaternion (w, x, y, z) / 16384, gyro at +-2000 deg/s,
-  // accel at +-2 g.
+  /// The last packet as it comes, in the chip's axes.
   struct Raw {
-    std::array<int16_t, 4> quaternion;
-    std::array<int16_t, 3> gyro;
-    std::array<int16_t, 3> accel;
+    std::array<int16_t, 4> quaternion; ///< w, x, y, z; 16384 is 1
+    std::array<int16_t, 3> gyro;       ///< 16.4 is 1 deg/s
+    std::array<int16_t, 3> accel;      ///< 16384 is 1 g
   };
 
-  bool setup(const ImuOffsets &offsets);
-  bool startDmp(const ImuOffsets &offsets);
-  bool calibrate(ImuOffsets &offsets);
-  // False if there is no new sample.
-  bool read(balancio::ImuSample &sample);
-  const Raw &raw() const { return raw_; } // Of the last read()
+  /// Connects to the chip and starts the DMP.
+  /// @return false if the chip doesn't answer
+  bool begin(const ImuOffsets &offsets);
 
-  void startRaw(); // Accelerometer only, at 1 kHz. Call startDmp() afterwards.
+  /// Gets the newest packet, in the robot's frame.
+  /// @return false, with sample unchanged, if there is none since the last call or the DMP isn't running
+  bool read(balancio::ImuSample &sample);
+  bool ready() const { return ready_; }   ///< The DMP is running
+  const Raw &raw() const { return raw_; } ///< Of the last read()
+
+  /// Restarts the DMP, after startRaw() or with other offsets.
+  bool startDmp(const ImuOffsets &offsets);
+
+  /// Measures the offsets with the operator's help over serial. Stops the DMP: call startDmp() afterwards.
+  /// @return false, with offsets unchanged or unusable, if it failed or was canceled
+  bool calibrate(ImuOffsets &offsets);
+
+  /// Switches to the bare accelerometer at 1 kHz, for readRawAccel(). read() stops working until startDmp().
+  void startRaw();
   void readRawAccel(int16_t *xyz) { mpu_.getAcceleration(&xyz[0], &xyz[1], &xyz[2]); }
 
 private:
@@ -39,4 +52,5 @@ private:
   MPU6050 mpu_;
   ImuOffsets startupOffsets_{};
   Raw raw_{};
+  bool ready_ = false;
 };

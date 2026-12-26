@@ -4,25 +4,35 @@
 
 #include "../pins.h"
 
-enum class Led : uint8_t { kRed = pins::kRed, kGreen = pins::kGreen, kBlue = pins::kBlue };
-
-class Leds {
+class Led {
 public:
-  // Flashes each in turn, twice, to show that they work.
+  explicit Led(uint8_t pin) : pin_(pin) {}
+
   void begin() {
-    constexpr Led all[]{Led::kRed, Led::kGreen, Led::kBlue};
-    for (const Led led : all) {
-      pinMode(static_cast<uint8_t>(led), OUTPUT);
-      set(led, false);
-    }
+    pinMode(pin_, OUTPUT);
+    off();
+  }
+  void on() { set(true); }
+  void off() { set(false); }
+  void set(bool lit) { digitalWrite(pin_, lit ? HIGH : LOW); }
+
+private:
+  const uint8_t pin_;
+};
+
+/// The three colors of the LED.
+struct Leds {
+  Led red{pins::kRed}, green{pins::kGreen}, blue{pins::kBlue};
+
+  /// Flashes each in turn, twice, to show that they work.
+  void begin() {
+    for (Led *led : {&red, &green, &blue}) led->begin();
     for (int pass = 0; pass < 2; ++pass) {
-      for (const Led led : all) {
-        set(led, true);
+      for (Led *led : {&red, &green, &blue}) {
+        led->on();
         delay(70);
-        set(led, false);
+        led->off();
       }
     }
   }
-
-  void set(Led led, bool on) { digitalWrite(static_cast<uint8_t>(led), on ? HIGH : LOW); }
 };

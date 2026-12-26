@@ -2,7 +2,7 @@
 
 #include <Arduino.h>
 
-void RunLog::init() {
+void RunLog::begin() {
   flash_ = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, nullptr);
   buffer_ = static_cast<Sample *>(malloc(kMaxSamples * sizeof(Sample)));
   if (flash_ == nullptr || buffer_ == nullptr) {

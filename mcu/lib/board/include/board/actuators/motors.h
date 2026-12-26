@@ -3,25 +3,40 @@
 #include <balancio/types.h>
 #include <cstdint>
 
-// The motors are wired the other way round: the left motor here is the right wheel seen from behind, and
-// positive PWM drives backward. Only drive() uses the robot's own sides and signs.
+/// The two motors and their DRV8833 driver.
+///
+/// They are wired the other way round: what the board calls the left motor is the right wheel seen from
+/// behind, and a positive PWM drives backward. drive() hides that. drivePwm() and the outputs don't.
 class Motors {
 public:
+  /// What a motor gets, in the board's own sides and signs.
   struct Output {
-    int pwm = 0;
-    uint32_t reversals = 0;
+    int pwm = 0;            ///< -255 to 255
+    uint32_t reversals = 0; ///< Changes of direction since power-on
   };
 
   Motors();
-  void init();
+  void begin();
+
+  /// Lets the wheels turn freely until the next drive().
   void stop();
-  // Assists reversals if both duties are the same: not while turning.
-  void drive(const balancio::WheelDuty &duty, uint32_t now);
+
+  /// Drives the motors, in the robot's own frame. They keep going until the next call or stop().
+  /// @param now  millis()
+  void drive(const balancio::MotorCommand &command, uint32_t now);
+
+  /// The same in PWM counts, -255 to 255, with the board's own sides and signs.
   void drivePwm(int leftPwm, int rightPwm, uint32_t now);
-  void refresh(uint32_t now); // Without a new duty
+
+  /// Call it on a sample without a new command, so that a reversal assist fades on time.
+  void refresh(uint32_t now);
 
   Output leftOutput() const { return left_.output; }
   Output rightOutput() const { return right_.output; }
+
+  /// Goes to the next strength of the reversal assist: a short extra push when both motors change direction
+  /// together, to cross the play of the gears. It is off at power-on.
+  /// @return the new strength, in PWM counts
   int cycleReversalAssist();
 
 private:
