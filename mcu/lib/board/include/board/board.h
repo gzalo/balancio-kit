@@ -18,8 +18,8 @@
 ///   void setup() { board.begin(); }
 ///   void loop() {
 ///     if (!board.tick()) return;
-///     balancio::ImuSample sample;
-///     if (board.imu.read(sample)) board.motors.drive({0.1f, 0.1f}, millis());
+///     Imu::Reading reading;
+///     if (board.imu.read(reading)) board.motors.drive(0.1f, 0.1f, millis());
 ///   }
 /// @endcode
 class Board {

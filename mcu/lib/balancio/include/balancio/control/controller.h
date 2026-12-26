@@ -1,9 +1,16 @@
 #pragma once
 
 #include <balancio/guidance/tracker.h>
-#include <balancio/types.h>
+#include <balancio/motor_command.h>
+#include <balancio/robot_model.h>
+#include <balancio/robot_state.h>
+
+#include <array>
 
 namespace balancio::control {
+
+/// The last commands sent, newest first. The last element, back(), is the one acting on the wheels now.
+using CommandHistory = std::array<MotorCommand, kMotorDelaySamples + 1>;
 
 /// What the program that runs a controller has to know about it. The defaults suit one that follows a path.
 struct Traits {

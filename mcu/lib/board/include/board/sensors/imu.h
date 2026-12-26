@@ -1,7 +1,6 @@
 #pragma once
 
 #include <array>
-#include <balancio/types.h>
 #include "MPU6050_6Axis_MotionApps612.h"
 
 /// What to add to the raw readings, in the MPU6050's own axes and units. Each chip needs its own.
@@ -16,6 +15,15 @@ constexpr ImuOffsets kDefaultImuOffsets{{1284, 1305, 1462}, {-27, 62, -2}};
 /// raw readings behind them.
 class Imu {
 public:
+  /// One packet in the robot's own frame: the lean is positive forward and turns are positive to the left.
+  struct Reading {
+    float leanRate;     ///< Gyro about the wheels' axle [rad/s]
+    float turnRate;     ///< Gyro about the vertical axis [rad/s]
+    float accelUp;      ///< Accelerometer along the body, 1 when the robot stands still upright [g]
+    float accelForward; ///< Accelerometer across the body [g]
+    float dmpLean;      ///< Lean from vertical, worked out by the DMP [rad]
+  };
+
   /// The last packet as it comes, in the chip's axes.
   struct Raw {
     std::array<int16_t, 4> quaternion; ///< w, x, y, z; 16384 is 1
@@ -27,9 +35,9 @@ public:
   /// @return false if the chip doesn't answer
   bool begin(const ImuOffsets &offsets);
 
-  /// Gets the newest packet, in the robot's frame.
-  /// @return false, with sample unchanged, if there is none since the last call or the DMP isn't running
-  bool read(balancio::ImuSample &sample);
+  /// Gets the newest packet.
+  /// @return false, with reading unchanged, if there is none since the last call or the DMP isn't running
+  bool read(Reading &reading);
   bool ready() const { return ready_; }   ///< The DMP is running
   const Raw &raw() const { return raw_; } ///< Of the last read()
 

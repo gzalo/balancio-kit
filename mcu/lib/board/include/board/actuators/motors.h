@@ -1,6 +1,5 @@
 #pragma once
 
-#include <balancio/types.h>
 #include <cstdint>
 
 /// The two motors and their DRV8833 driver.
@@ -22,8 +21,10 @@ public:
   void stop();
 
   /// Drives the motors, in the robot's own frame. They keep going until the next call or stop().
-  /// @param now  millis()
-  void drive(const balancio::MotorCommand &command, uint32_t now);
+  /// @param left   PWM duty of the left wheel, from -1 (full backward) to 1 (full forward)
+  /// @param right  Of the right one
+  /// @param now    millis()
+  void drive(float left, float right, uint32_t now);
 
   /// The same in PWM counts, -255 to 255, with the board's own sides and signs.
   void drivePwm(int leftPwm, int rightPwm, uint32_t now);

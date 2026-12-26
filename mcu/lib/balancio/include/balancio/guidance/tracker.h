@@ -5,7 +5,7 @@
 #include <balancio/guidance/path.h>
 #include <balancio/guidance/speed_profile.h>
 #include <balancio/guidance/square.h>
-#include <balancio/types.h>
+#include <balancio/robot_state.h>
 
 #include <memory>
 #include <utility>

@@ -7,11 +7,24 @@ namespace {
 constexpr uint32_t kImuTimeoutMs = 100;
 constexpr uint32_t kRouteAfterMs = 8000;
 constexpr float kLineLength = 1.0f, kSquareSide = 0.5f, kFigure8Size = 1.0f; // [m]
+
+// The board and the balancing library don't know each other. Here one's reading becomes the other's sample.
+balancio::ImuSample toSample(const Imu::Reading &reading) {
+  balancio::ImuSample sample;
+  sample.leanRate = reading.leanRate;
+  sample.turnRate = reading.turnRate;
+  sample.accelUp = reading.accelUp;
+  sample.accelForward = reading.accelForward;
+  sample.dmpLean = reading.dmpLean;
+  return sample;
+}
 } // namespace
 
 void Runner::read(uint32_t now) {
-  hasNewSample_ = board_.imu.read(sample_);
+  Imu::Reading reading;
+  hasNewSample_ = board_.imu.read(reading);
   if (hasNewSample_) {
+    sample_ = toSample(reading);
     hasSample_ = true;
     sampleMs_ = now;
   }
@@ -82,7 +95,7 @@ void Runner::update(uint32_t now) {
   }
   command_ = balancer_.step();
   slowestStep_ = std::max<uint32_t>(slowestStep_, micros() - began);
-  board_.motors.drive(command_, now);
+  board_.motors.drive(command_.left, command_.right, now);
   const auto &raw = board_.imu.raw();
   board_.runLog.add({{raw.gyro[0], raw.gyro[1]},
                      {raw.accel[1], raw.accel[2]},

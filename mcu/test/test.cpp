@@ -31,7 +31,7 @@ struct Rig {
     wait(100);
   }
   void tilt(float lean) {
-    board.sample = {0, 0, std::cos(lean), -std::sin(lean), lean};
+    board.imu.reading = {0, 0, std::cos(lean), -std::sin(lean), lean};
     wait(6000); // The filter follows slowly
   }
   std::string controller() { return plugins.balancer.controller().name(); }
@@ -90,11 +90,27 @@ void testLostImu() {
   Rig r;
   r.press(100);
   assert(r.board.motors.on);
-  r.board.imuWorks = false;
+  r.board.imu.works = false;
   r.wait(150);
   assert(!r.runner.enabled() && !r.board.motors.on);
   r.press(100);
   assert(!r.runner.enabled());
+}
+
+// The runner passes the board's readings to the balancer, and its commands to the board, without mixing them up.
+void testBoardToBalancer() {
+  Rig r;
+  r.board.imu.reading = {1, 2, 3, 4, 5};
+  r.wait(10);
+  const balancio::ImuSample sample = r.runner.sample();
+  assert(sample.leanRate == 1 && sample.turnRate == 2 && sample.accelUp == 3 && sample.accelForward == 4);
+  assert(sample.dmpLean == 5);
+
+  Rig turning;
+  assert(turning.runner.use(turning.plugins.pid, turning.plugins.dmp));
+  turning.plugins.pid.driveCommand = {0, 0.2f}; // To the left: the right wheel is faster
+  turning.press(100);
+  assert(turning.board.motors.left == -0.2f && turning.board.motors.right == 0.2f);
 }
 
 void testSelect() {
@@ -202,7 +218,7 @@ public:
   void start() override {}
 
   balancio::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
-                              const balancio::CommandHistory &) override {
+                              const balancio::control::CommandHistory &) override {
     const float duty = 3.0f * state.leanFromBalance + 0.1f * state.leanRate;
     return {duty, duty};
   }
@@ -340,6 +356,7 @@ int main() {
   testButton();
   testFall();
   testLostImu();
+  testBoardToBalancer();
   testSelect();
   testSigns();
   testOwnController();

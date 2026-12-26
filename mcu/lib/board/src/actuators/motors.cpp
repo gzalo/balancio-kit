@@ -106,9 +106,9 @@ void Motors::Wheel::refresh(uint32_t now, int assist) {
   apply(requested + assistDirection * extra);
 }
 
-void Motors::drive(const balancio::MotorCommand &command, uint32_t now) {
-  const int leftWheel = static_cast<int>(std::lround(command.left * kMaxPwm));
-  const int rightWheel = static_cast<int>(std::lround(command.right * kMaxPwm));
+void Motors::drive(float left, float right, uint32_t now) {
+  const int leftWheel = static_cast<int>(std::lround(left * kMaxPwm));
+  const int rightWheel = static_cast<int>(std::lround(right * kMaxPwm));
   drivePwm(-rightWheel, -leftWheel, now);
 }
 

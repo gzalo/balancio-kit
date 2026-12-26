@@ -4,16 +4,16 @@ This fork of LINAR's Balancio Kit contains firmware for a self-balancing ESP32 r
 
 ## Entry points
 
-- `mcu/` is the PlatformIO project for the `esp32dev` board, in three layers. Each may use only those above it:
+- `mcu/` is the PlatformIO project for the `esp32dev` board, in three parts. The two libraries don't know each other, and `src/` uses both:
   - `lib/balancio/` balances and knows no hardware, so the simulator and the tests run the same code on a computer.
-  - `lib/board/` is the board: pins, motors, IMU, button, LEDs, flash. It knows nothing of balancing, only `balancio/types.h`. `Board` in `board.h` holds it all.
-  - `src/` joins them. `main.cpp` is the nominal 100 Hz loop paced by `board/timer.cpp`. `runner` starts and stops the motors, `remote` handles driving and PID tuning over `ble`, `console` the serial keys, `motor_test` the motor identification.
+  - `lib/board/` is the board: pins, motors, IMU, button, LEDs, flash. It knows nothing of balancing. `Board` in `board.h` holds it all.
+  - `src/` joins them. `main.cpp` is the nominal 100 Hz loop paced by `board/timer.cpp`. `runner` starts and stops the motors and passes values between the libraries, `remote` handles driving and PID tuning over `ble`, `console` the serial keys, `motor_test` the motor identification.
 
 ### The balancio library
 
 [Its README](mcu/lib/balancio/README.md) shows how to use it and how to add a controller or an estimator.
 
-- `types.h` has what the parts exchange, in the robot's own frame: lean, speed and commands positive forward, turns positive to the left. The board converts.
+- `imu_sample.h`, `robot_state.h` and `motor_command.h` have what the parts exchange, in the robot's own frame: lean, speed and commands positive forward, turns positive to the left. The board uses the same frame, in types of its own.
 - `robot.h` has the numbers of one robot, sizes and gains, with this Balancio's in `robot.cpp`. `Plugins` takes one and passes each controller and estimator its part, so they have no numbers of the robot in their own code. Another robot goes in `app_plugins.h`. The MPC's model is the exception: it is generated.
 - `control/controller.h` and `estimation/estimator.h` are the plugin interfaces, in the namespaces `balancio::control` and `balancio::estimation`; what they share is in `balancio`. `Balancer::add()` makes one available: `plugins.h` adds the ones of the library, `mcu/src/plugins/app_plugins.h` those of the app. The firmware and the simulator use the second. `control::Traits` says how to run a controller: lean limits, whether it follows a path, whether it resumes after a fall. `estimation::Traits` says whether an estimator knows the speed, and its distance scale.
 - `balancer.h` runs the chosen pair. All the estimators run all the time, so that they can be compared on the same run. It refuses an estimator without speed for a controller that follows a path.

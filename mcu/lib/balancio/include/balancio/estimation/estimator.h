@@ -1,6 +1,8 @@
 #pragma once
 
-#include <balancio/types.h>
+#include <balancio/imu_sample.h>
+#include <balancio/motor_command.h>
+#include <balancio/robot_state.h>
 
 namespace balancio::estimation {
 

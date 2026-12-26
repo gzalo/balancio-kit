@@ -58,7 +58,7 @@ bool Imu::offsetsAreApplied(const ImuOffsets &expected) {
   return actual.accel == expected.accel && actual.gyro == expected.gyro;
 }
 
-bool Imu::read(balancio::ImuSample &sample) {
+bool Imu::read(Reading &reading) {
   uint8_t packet[64];
   if (!ready_ || !mpu_.dmpGetCurrentFIFOPacket(packet)) {
     return false;
@@ -76,10 +76,10 @@ bool Imu::read(balancio::ImuSample &sample) {
     return false;
   }
   // The chip lies on its side: x is the axle, y points up and z forward.
-  sample.leanRate = raw_.gyro[0] / 16.4f * DEG_TO_RAD;
-  sample.turnRate = raw_.gyro[1] / 16.4f * DEG_TO_RAD;
-  sample.accelUp = raw_.accel[1] / 16384.0f;
-  sample.accelForward = raw_.accel[2] / 16384.0f;
-  sample.dmpLean = ypr[2] - kUpright;
+  reading.leanRate = raw_.gyro[0] / 16.4f * DEG_TO_RAD;
+  reading.turnRate = raw_.gyro[1] / 16.4f * DEG_TO_RAD;
+  reading.accelUp = raw_.accel[1] / 16384.0f;
+  reading.accelForward = raw_.accel[2] / 16384.0f;
+  reading.dmpLean = ypr[2] - kUpright;
   return true;
 }

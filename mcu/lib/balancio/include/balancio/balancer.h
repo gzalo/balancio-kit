@@ -21,9 +21,10 @@ namespace balancio {
 ///   if (startPressed && balancer.canStart()) balancer.start();
 ///   if (balancer.hasFallen()) balancer.stop();
 ///   if (balancer.isRunning()) {
-///     board.motors.drive(balancer.step(), millis());
+///     const balancio::MotorCommand command = balancer.step();
+///     // Drive the motors with command.left and command.right
 ///   } else {
-///     board.motors.stop();
+///     // Stop the motors
 ///   }
 ///
 ///   // At any time in a run:
@@ -112,7 +113,7 @@ private:
   std::vector<estimation::Estimator *> estimators_;
   Setup active_{nullptr, nullptr};
   guidance::Tracker path_;
-  CommandHistory history_{};
+  control::CommandHistory history_{};
   bool running_ = false;
 };
 

@@ -55,7 +55,7 @@ bool Balancer::select(const char *controller, const char *estimator) {
 }
 
 void Balancer::sense(const ImuSample &sample) {
-  if (!running_) history_ = CommandHistory{};
+  if (!running_) history_ = control::CommandHistory{};
   for (estimation::Estimator *estimator : estimators_) {
     if (!running_) estimator->learnAtRest(sample);
     estimator->update(sample, history_.back());
@@ -68,7 +68,7 @@ bool Balancer::hasFallen() const { return !(std::fabs(state().leanFromVertical) 
 
 void Balancer::start() {
   running_ = true;
-  history_ = CommandHistory{};
+  history_ = control::CommandHistory{};
   for (estimation::Estimator *estimator : estimators_) estimator->start();
   path_.reset(active_.estimator->traits().distanceScale);
   active_.controller->start();

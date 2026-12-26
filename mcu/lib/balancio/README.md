@@ -19,7 +19,7 @@ ImuSample ──> estimation: where it is ──> control: what to do ──> Mo
 | [`guidance::Tracker`](include/balancio/guidance/tracker.h) | Where the robot should be, and how far off it is. It follows a [`guidance::Path`](include/balancio/guidance/path.h): a line, a square, a figure 8 or your own. |
 | [`Plugins`](include/balancio/plugins.h) | The controllers and estimators that come with the library, added to a balancer. |
 | [`Robot`](include/balancio/robot.h) | The sizes and gains of one robot. This Balancio, unless you change them. |
-| [`types.h`](include/balancio/types.h) | What they exchange, with units and signs. |
+| [`ImuSample`](include/balancio/imu_sample.h), [`RobotState`](include/balancio/robot_state.h), [`MotorCommand`](include/balancio/motor_command.h) | What they exchange, with units and signs. |
 
 ## Use it
 
@@ -78,7 +78,7 @@ In this repository that goes in [`mcu/src/plugins/app_plugins.h`](../../src/plug
      void start() override {}
 
      balancio::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
-                                 const balancio::CommandHistory &) override {
+                                 const balancio::control::CommandHistory &) override {
        const float duty = 3.0f * state.leanFromBalance + 0.1f * state.leanRate;
        return {duty, duty};
      }
