@@ -25,7 +25,7 @@ This fork of LINAR's Balancio Kit contains firmware for a self-balancing ESP32 r
 ### The board library
 
 - `board.h` is the whole board, one member per part; `pins.h` has the pins and `timer.cpp` the 100 Hz tick.
-- `sensors/`: `imu` sets up the MPU6050 DMP and has the fallback offsets. `imu_calibration.cpp` runs the stationary sphere fit and gyro bias calculation when the operator sends `C` over serial with the motors disabled; see [IMU_CALIBRATION.md](mcu/IMU_CALIBRATION.md). `battery.h` reads its voltage.
+- `sensors/`: `imu` sets up the MPU6050 DMP and has the fallback offsets. `imu_calibration.cpp` runs the stationary sphere fit and gyro bias calculation when the operator sends `C` over serial with the motors disabled; see [IMU_CALIBRATION.md](mcu/IMU_CALIBRATION.md). `battery.h` reads its voltage, but only from board rev 1.1 on. The robot here is a rev 1.0, which can't measure it.
 - `actuators/`: `motors`, the DRV8833.
 - `ui/`: `button.h` and `leds.h`.
 - `storage/`: `settings.h` keeps the IMU offsets and PID gains in the ESP32's flash, where they replace the defaults. `run_log.h` records each run of the LQR and the MPC to the unused `spiffs` flash partition once the motors stop. `D` over serial sends the stored runs. Recording stops when its slots are full.
