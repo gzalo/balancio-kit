@@ -4,7 +4,7 @@ This is a fork of the Balancio Kit project created by [LINAR](https://github.com
 
 ## ESP32 firmware
 
-The `mcu/pid` firmware balances the robot, calibrates its MPU6050, and accepts pitch PID changes over BLE. It starts with a state-feedback controller that holds position and heading. Send `Q` over serial with the motors disabled to use the pitch PID instead. Send `P` to use the model predictive controller, which buzzes a little, until the next restart. BLE driving and PID tuning need the PID. On startup it flashes the red, green, and blue LEDs in sequence twice, loads the board's saved settings or the defaults in `mcu/pid/include/config.h`, and starts with the motors disabled.
+The `mcu/pid` firmware balances the robot, calibrates its MPU6050, and accepts pitch PID changes over BLE. It starts with a state-feedback controller that holds position and heading. Send `Q` over serial with the motors disabled to use the pitch PID instead. Hold **BOOT** until the green LED lights and release it to drive a 0.5 m square to the left with the model predictive controller, after 8 seconds of standing. Send `P` to use the model predictive controller, which buzzes a little, until the next restart. BLE driving and PID tuning need the PID. On startup it flashes the red, green, and blue LEDs in sequence twice, loads the board's saved settings or the defaults in `mcu/pid/include/config.h`, and starts with the motors disabled.
 
 Build and upload from the repository root. Replace `<port>` with the board's serial port.
 

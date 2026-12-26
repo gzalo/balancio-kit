@@ -25,7 +25,7 @@ MEASURED = dict(max_torque=0.16, motor_no_load_speed=29.6, motor_inertia=2e-5, I
 DT = 0.02
 # balancio-gz's weights made the real robot rock by 17 degrees: its gears have play, which the simulation there
 # leaves out. These were tuned on simulated robots fitted to the recorded runs.
-Q = [3.4, 41.0, 10.0, 8.0, 1.7, 0.5]  # x, theta, psi and their rates
+Q = [3.4, 41.0, 40.0, 8.0, 1.7, 0.5]  # x, theta, psi and their rates
 R = [0.2, 0.2]
 R_RATE = [190.0, 190.0]
 

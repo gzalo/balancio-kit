@@ -52,7 +52,9 @@ bool predictive = false; // BalanceController decides the duties with the MPC in
 Mpc mpc;
 uint32_t slowestStep = 0; // In this run [us]
 RunLog runLog;
-float driveDistance = 0; // Driven once, 8 s after enabling [m]
+// Done once, 8 s after enabling
+enum class Route { kNone, kLine, kSquare } route = Route::kNone;
+constexpr float kLineLength = 1.0f, kSquareSide = 0.5f; // [m]
 bool logging = false; // Send every IMU sample and motor duty, for replay through the EKF
 uint32_t sampleMs = 0;
 
@@ -225,7 +227,11 @@ void checkLeds() {
   }
 }
 
+// A press stops the motors at once, or starts them on release. Held for a second, until the green LED
+// lights, it starts an MPC run of the square instead, with no need for a serial cable.
 void handleEnableButton(uint32_t now, bool reset = false) {
+  constexpr uint32_t kHoldMs = 1000;
+  static bool starting = false, held = false, chosenByHold = false;
   static int stable = digitalRead(PIN_ENABLE_BUTTON);
   static int lastRead = stable;
   static uint32_t changedAt = now;
@@ -233,6 +239,8 @@ void handleEnableButton(uint32_t now, bool reset = false) {
   if (reset) {
     stable = lastRead = reading;
     changedAt = now;
+    starting = held = false;
+    digitalWrite(PIN_LEDG, LOW);
     return;
   }
   if (reading != lastRead) {
@@ -242,8 +250,22 @@ void handleEnableButton(uint32_t now, bool reset = false) {
   if (reading != stable && now - changedAt >= 40) {
     stable = reading;
     if (stable == LOW) {
-      enabled = !enabled && imuFresh(now);
+      starting = !enabled;
+      enabled = false;
+    } else if (starting) {
+      if (held || chosenByHold) {
+        predictive = held;
+        route = held ? Route::kSquare : Route::kNone;
+      }
+      chosenByHold = held;
+      enabled = imuFresh(now);
+      starting = held = false;
+      digitalWrite(PIN_LEDG, LOW);
     }
+  }
+  if (starting && !held && stateFeedback && stable == LOW && now - changedAt >= kHoldMs) {
+    held = true;
+    digitalWrite(PIN_LEDG, HIGH);
   }
 }
 
@@ -372,10 +394,14 @@ void updateStateFeedback(uint32_t now, bool freshReading) {
     startedAt = now;
     runLog.start();
   }
-  if (driveDistance != 0 && !driven && now - startedAt >= 8000) {
+  if (route != Route::kNone && !driven && now - startedAt >= 8000) {
     driven = true;
-    Serial.printf("DRIVE %.2f m from travelled=%.3f\n", driveDistance, balance.travelled());
-    balance.drive(driveDistance);
+    Serial.printf("DRIVE from travelled=%.3f\n", balance.travelled());
+    if (route == Route::kSquare) {
+      balance.square(kSquareSide);
+    } else {
+      balance.drive(kLineLength);
+    }
     runLog.markDrive();
   }
   // The firmware's left motor is the right wheel seen from behind, and its forward is backward.
@@ -548,8 +574,10 @@ void loop() {
       switchPredictive();
     }
   } else if (key == 'g' || key == 'G') {
-    driveDistance = driveDistance == 0 ? 1.0f : 0.0f;
-    Serial.printf("Drive after enabling: %.2f m\n", driveDistance);
+    route = route == Route::kNone ? Route::kLine : route == Route::kLine ? Route::kSquare : Route::kNone;
+    Serial.printf("After enabling: %s\n", route == Route::kNone   ? "stand"
+                                         : route == Route::kLine ? "drive 1 m"
+                                                                 : "drive a 0.5 m square");
   } else if ((key == 'd' || key == 'D') && !enabled) {
     runLog.dump();
   } else if (key == 'l' || key == 'L') {
