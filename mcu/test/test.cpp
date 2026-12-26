@@ -102,7 +102,7 @@ void testBoardToBalancer() {
   Rig r;
   r.board.imu.reading = {1, 2, 3, 4, 5};
   r.wait(10);
-  const balancio::ImuSample sample = r.runner.sample();
+  const balancio::estimation::ImuSample sample = r.runner.sample();
   assert(sample.leanRate == 1 && sample.turnRate == 2 && sample.accelUp == 3 && sample.accelForward == 4);
   assert(sample.dmpLean == 5);
 
@@ -217,8 +217,8 @@ public:
 
   void start() override {}
 
-  balancio::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
-                              const balancio::control::CommandHistory &) override {
+  balancio::control::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
+                                       const balancio::control::CommandHistory &) override {
     const float duty = 3.0f * state.leanFromBalance + 0.1f * state.leanRate;
     return {duty, duty};
   }
@@ -254,7 +254,7 @@ public:
 
   void start() override { state_.heading = 0; }
 
-  void update(const balancio::ImuSample &sample, const balancio::MotorCommand &) override {
+  void update(const balancio::estimation::ImuSample &sample, const balancio::control::MotorCommand &) override {
     const float lean = state_.leanFromVertical + sample.leanRate * balancio::kSamplePeriod;
     state_.leanFromVertical = state_.leanFromBalance = lean + 0.01f * (-sample.accelForward - lean);
     state_.leanRate = sample.leanRate;
@@ -275,11 +275,11 @@ public:
   float acting = 0;
 
   void start() override { calls += 's'; }
-  void update(const balancio::ImuSample &sample, const balancio::MotorCommand &command) override {
+  void update(const balancio::estimation::ImuSample &sample, const balancio::control::MotorCommand &command) override {
     GyroEstimator::update(sample, command);
     calls += 'u', acting = command.left;
   }
-  void learnAtRest(const balancio::ImuSample &) override { calls += 'r'; }
+  void learnAtRest(const balancio::estimation::ImuSample &) override { calls += 'r'; }
   void learnFromPath(float) override { calls += 'p'; }
 };
 
@@ -294,7 +294,7 @@ void testOwnEstimator() {
   balancio::Plugins others;
   Recorder recorder;
   assert(others.balancer.add(recorder));
-  const balancio::ImuSample sample{0, 0, std::cos(0.1f), -std::sin(0.1f), 0.1f};
+  const balancio::estimation::ImuSample sample{0, 0, std::cos(0.1f), -std::sin(0.1f), 0.1f};
   others.balancer.sense(sample);
   others.balancer.start();
   const float first = others.balancer.step().left;

@@ -40,11 +40,11 @@ public:
   /// Whether the robot lies on the floor.
   bool hasFallen() const { return hasSample_ && std::abs(sample_.dmpLean) > kFallenLean; }
 
-  const balancio::ImuSample &sample() const { return sample_; } ///< The last one
+  const balancio::estimation::ImuSample &sample() const { return sample_; } ///< The last one
   uint32_t sampleMs() const { return sampleMs_; }               ///< When it came
   bool hasNewSample() const { return hasNewSample_; }           ///< It came in this loop
   bool imuIsFresh(uint32_t now) const;                          ///< It is recent enough to balance with
-  const balancio::MotorCommand &command() const { return command_; } ///< The last one, 0 if stopped
+  const balancio::control::MotorCommand &command() const { return command_; } ///< The last one, 0 if stopped
 
   /// Chooses a controller and estimator, like Balancer::use(), and prints how long a step takes.
   /// @return false, and nothing changes, if the motors are enabled or the choice isn't possible
@@ -68,7 +68,7 @@ private:
   balancio::Balancer &balancer_;
   balancio::control::Controller &demo_;
 
-  balancio::ImuSample sample_{};
+  balancio::estimation::ImuSample sample_{};
   bool hasNewSample_ = false, hasSample_ = false;
   uint32_t sampleMs_ = 0;
 
@@ -82,5 +82,5 @@ private:
   bool routeStarted_ = false;
   uint32_t startedAt_ = 0;
   uint32_t slowestStep_ = 0; // In this run [us]
-  balancio::MotorCommand command_{0, 0};
+  balancio::control::MotorCommand command_{0, 0};
 };

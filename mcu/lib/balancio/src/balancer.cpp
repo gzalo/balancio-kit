@@ -54,7 +54,7 @@ bool Balancer::select(const char *controller, const char *estimator) {
   return false;
 }
 
-void Balancer::sense(const ImuSample &sample) {
+void Balancer::sense(const estimation::ImuSample &sample) {
   if (!running_) history_ = control::CommandHistory{};
   for (estimation::Estimator *estimator : estimators_) {
     if (!running_) estimator->learnAtRest(sample);
@@ -74,12 +74,12 @@ void Balancer::start() {
   active_.controller->start();
 }
 
-MotorCommand Balancer::step() {
+control::MotorCommand Balancer::step() {
   if (traits().followsPath) {
     path_.update(state());
     for (estimation::Estimator *estimator : estimators_) estimator->learnFromPath(path_.positionError());
   }
-  const MotorCommand command = active_.controller->step(state(), path_, history_);
+  const control::MotorCommand command = active_.controller->step(state(), path_, history_);
   std::copy_backward(history_.begin(), history_.end() - 1, history_.end());
   history_[0] = command;
   return command;

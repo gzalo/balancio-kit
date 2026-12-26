@@ -9,8 +9,8 @@ constexpr uint32_t kRouteAfterMs = 8000;
 constexpr float kLineLength = 1.0f, kSquareSide = 0.5f, kFigure8Size = 1.0f; // [m]
 
 // The board and the balancing library don't know each other. Here one's reading becomes the other's sample.
-balancio::ImuSample toSample(const Imu::Reading &reading) {
-  balancio::ImuSample sample;
+balancio::estimation::ImuSample toSample(const Imu::Reading &reading) {
+  balancio::estimation::ImuSample sample;
   sample.leanRate = reading.leanRate;
   sample.turnRate = reading.turnRate;
   sample.accelUp = reading.accelUp;

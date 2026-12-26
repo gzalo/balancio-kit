@@ -64,7 +64,7 @@ Result balance(const RobotParams &p, const std::string &setup, double seconds, d
                       (forwardAccel * std::sin(body.lean) - p.sensorHeight * body.rate * body.rate) / kGravity;
     const double forward = -std::sin(body.lean) +
                            (forwardAccel * std::cos(body.lean) + p.sensorHeight * rateAccel) / kGravity;
-    balancio::ImuSample imu;
+    balancio::estimation::ImuSample imu;
     imu.leanRate = body.rate + 0.012 * noise(random);
     imu.turnRate = yawRate + 0.012 * noise(random);
     imu.accelUp = up + 0.01 * noise(random);

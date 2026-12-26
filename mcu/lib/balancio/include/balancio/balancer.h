@@ -21,7 +21,7 @@ namespace balancio {
 ///   if (startPressed && balancer.canStart()) balancer.start();
 ///   if (balancer.hasFallen()) balancer.stop();
 ///   if (balancer.isRunning()) {
-///     const balancio::MotorCommand command = balancer.step();
+///     const balancio::control::MotorCommand command = balancer.step();
 ///     // Drive the motors with command.left and command.right
 ///   } else {
 ///     // Stop the motors
@@ -84,7 +84,7 @@ public:
 
   /// Takes an IMU sample. Call it on every one, also between runs, before anything else. Between runs the
   /// motors must be off: that is when the estimators learn the bias of the gyro.
-  void sense(const ImuSample &sample);
+  void sense(const estimation::ImuSample &sample);
 
   /// Whether the robot is upright enough to start.
   bool canStart() const;
@@ -102,7 +102,7 @@ public:
   bool isRunning() const { return running_; }
 
   /// Call it once on every sample of a run, including the first, and send the result to the motors.
-  MotorCommand step();
+  control::MotorCommand step();
 
   RobotState state() const { return active_.estimator->state(); } ///< From the chosen estimator
   guidance::Tracker &path() { return path_; }                                  ///< To tell the robot where to go

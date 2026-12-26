@@ -1,6 +1,6 @@
 #pragma once
 
-namespace balancio {
+namespace balancio::control {
 
 /// How hard to drive each motor: the PWM duty, from -1 (full backward) to 1 (full forward).
 struct MotorCommand {
@@ -8,4 +8,4 @@ struct MotorCommand {
   float right;
 };
 
-} // namespace balancio
+} // namespace balancio::control

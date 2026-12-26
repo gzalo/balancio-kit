@@ -19,7 +19,7 @@ ImuSample ──> estimation: where it is ──> control: what to do ──> Mo
 | [`guidance::Tracker`](include/balancio/guidance/tracker.h) | Where the robot should be, and how far off it is. It follows a [`guidance::Path`](include/balancio/guidance/path.h): a line, a square, a figure 8 or your own. |
 | [`Plugins`](include/balancio/plugins.h) | The controllers and estimators that come with the library, added to a balancer. |
 | [`Robot`](include/balancio/robot.h) | The sizes and gains of one robot. This Balancio, unless you change them. |
-| [`ImuSample`](include/balancio/imu_sample.h), [`RobotState`](include/balancio/robot_state.h), [`MotorCommand`](include/balancio/motor_command.h) | What they exchange, with units and signs. |
+| [`ImuSample`](include/balancio/estimation/sample.h), [`RobotState`](include/balancio/robot_state.h), [`MotorCommand`](include/balancio/control/command.h) | What they exchange, with units and signs. |
 
 ## Use it
 
@@ -38,7 +38,7 @@ balancer.sense(sample);
 if (balancer.canStart()) balancer.start();
 
 // Then on every sample:
-const balancio::MotorCommand command = balancer.step();
+const balancio::control::MotorCommand command = balancer.step();
 
 // To stop, and always when hasFallen():
 balancer.stop();
@@ -77,8 +77,8 @@ In this repository that goes in [`mcu/src/plugins/app_plugins.h`](../../src/plug
 
      void start() override {}
 
-     balancio::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
-                                 const balancio::control::CommandHistory &) override {
+     balancio::control::MotorCommand step(const balancio::RobotState &state, const balancio::guidance::Tracker &,
+                                          const balancio::control::CommandHistory &) override {
        const float duty = 3.0f * state.leanFromBalance + 0.1f * state.leanRate;
        return {duty, duty};
      }
@@ -110,7 +110,7 @@ It then has a number in the robot's serial menu. Pass `control::Traits` to the c
 
      void start() override { state_.heading = 0; }
 
-     void update(const balancio::ImuSample &sample, const balancio::MotorCommand &) override {
+     void update(const balancio::estimation::ImuSample &sample, const balancio::control::MotorCommand &) override {
        const float lean = state_.leanFromVertical + sample.leanRate * balancio::kSamplePeriod;
        state_.leanFromVertical = state_.leanFromBalance = lean + 0.01f * (-sample.accelForward - lean);
        state_.leanRate = sample.leanRate;

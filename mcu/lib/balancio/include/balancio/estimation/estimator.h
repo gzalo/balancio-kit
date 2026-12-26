@@ -1,7 +1,7 @@
 #pragma once
 
-#include <balancio/imu_sample.h>
-#include <balancio/motor_command.h>
+#include <balancio/control/command.h>
+#include <balancio/estimation/sample.h>
 #include <balancio/robot_state.h>
 
 namespace balancio::estimation {
@@ -34,7 +34,7 @@ public:
 
   /// Takes one IMU sample. Called on every one, also with the motors off.
   /// @param acting  The command that drove the wheels since the last sample, sent kMotorDelaySamples before it
-  virtual void update(const ImuSample &sample, const MotorCommand &acting) = 0;
+  virtual void update(const ImuSample &sample, const control::MotorCommand &acting) = 0;
 
   /// The state at the last sample.
   virtual RobotState state() const = 0;

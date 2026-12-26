@@ -35,7 +35,7 @@ public:
       : Estimator(name, {true, tuning.distanceScale}), robot_(robot), tuning_(tuning) {}
 
   void start() override;
-  void update(const ImuSample &sample, const MotorCommand &acting) override;
+  void update(const ImuSample &sample, const control::MotorCommand &acting) override;
   RobotState state() const override;
   void learnAtRest(const ImuSample &sample) override;
   void learnFromPath(float positionError) override;

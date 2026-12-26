@@ -5,7 +5,7 @@
 
 namespace balancio::estimation {
 
-void Kalman::update(const ImuSample &sample, const MotorCommand &acting) {
+void Kalman::update(const ImuSample &sample, const control::MotorCommand &acting) {
   measuredLeanRate_ = sample.leanRate - leanRateBias_;
   turnRate_ = sample.turnRate - turnRateBias_;
   heading_ += turnRate_ * kSamplePeriod;

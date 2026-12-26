@@ -1,7 +1,7 @@
 #pragma once
 
 #include <balancio/guidance/tracker.h>
-#include <balancio/motor_command.h>
+#include <balancio/control/command.h>
 #include <balancio/robot_model.h>
 #include <balancio/robot_state.h>
 

@@ -1,6 +1,6 @@
 #pragma once
 
-namespace balancio {
+namespace balancio::estimation {
 
 /// One reading of the IMU, in the robot's own frame: the lean is positive forward and turns are positive to the
 /// left. There is one every kSamplePeriod.
@@ -12,4 +12,4 @@ struct ImuSample {
   float dmpLean;      ///< Lean from vertical, computed inside the MPU6050 by its motion processor (DMP) [rad]
 };
 
-} // namespace balancio
+} // namespace balancio::estimation
